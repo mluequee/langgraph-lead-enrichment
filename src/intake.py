@@ -14,16 +14,16 @@ import logging
 SKIPPED_FILE = "skipped_leads.csv"       # gitignored by *.csv; holds real business names
 
 # Non-shop records with no '@' in the name, keyed on Google Place ID.
-# Add a line per record, with the business name and why.
+# Add a line per record. Keep the reason neutral; names stay in your local notes, not here.
 PLACE_ID_DENYLIST = {
-    "ChIJn0eh8yihVogR7mNmS1xrqTU": "[name removed]: independent barber, not a shop",
-    "ChIJQ8HwirId9YgRe35o2JyXgIo": "[name removed]: independent barber, not a shop (Marvin, skim 2026-11-16)",
-    "ChIJcRZdkIb99IgR_7S8cmvhSkc": "[name removed]: mobile barber, not a shop (Marvin, skim 2026-11-16)",
-    "ChIJ00xVaYMD9YgRl1_VkfvSHF0": "[name removed]: mobile barber, not a shop (Marvin, skim 2026-11-16)",
-    "ChIJL00QyDAF9YgRkSeshWjNHCg": "[name removed]: independent personal-brand barber, not a shop (Marvin, skim 2026-11-16)",
-    "ChIJ92J4AGkD9YgRVG9U0_6EWN0": "[name removed]: independent barber, not a shop (Marvin, skim 2026-11-16)",
-    "ChIJzb3jvaH59IgRxcS-Po-OP_Q": "[name removed]: not a real shop, a converted garage (Marvin, skim 2026-11-16)",
-    "ChIJP1u9CJoD9YgRI0UpIdXYwfY": "[name removed]: independent barber who also sells hair products, not a shop (Marvin, skim 2026-11-16)",
+    "ChIJn0eh8yihVogR7mNmS1xrqTU": "not a storefront shop",
+    "ChIJQ8HwirId9YgRe35o2JyXgIo": "not a storefront shop",
+    "ChIJcRZdkIb99IgR_7S8cmvhSkc": "not a storefront shop",
+    "ChIJ00xVaYMD9YgRl1_VkfvSHF0": "not a storefront shop",
+    "ChIJL00QyDAF9YgRkSeshWjNHCg": "not a storefront shop",
+    "ChIJ92J4AGkD9YgRVG9U0_6EWN0": "not a storefront shop",
+    "ChIJzb3jvaH59IgRxcS-Po-OP_Q": "not a storefront shop",
+    "ChIJP1u9CJoD9YgRI0UpIdXYwfY": "not a storefront shop",
 }
 
 AT_SIGN_REASON = "business name contains '@' (mobile or independent barber, or a person-as-business record)"
