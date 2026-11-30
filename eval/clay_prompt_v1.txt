@@ -1,0 +1,17 @@
+CLAY PROMPT v1 (FROZEN 2026-11-29). Do not edit. Any change makes it v2 and the Atlanta holdout invalid.
+
+Column: owner
+Use case: Web research (Claygent)
+Model: Clay > Argon (3 data credits + 1 action per row)
+Output format: Fields, one output named "response", type Text
+Auto-run: OFF (Manual)
+Run condition: none
+Delay run: Run immediately
+
+Chips (inserted with "/" from table columns): {business_name} {website} {address} {phone}
+Chip "required input" toggles: website and phone OFF (Marvin confirmed 2026-11-29), so blank-website rows still run. Note: a screenshot that day looked blue on all four; Marvin said they were not on.
+
+Prompt text:
+Find the owner of this barbershop. Business: {business_name}. Website: {website}. Address: {address}. Phone: {phone}. Look for the owner's full name on the business website, its booking page, its Facebook or Instagram page, or other public listings. Return exactly two lines. Line 1: Owner: full name, or Owner: NOT FOUND. Line 2: Source: the one URL where you found the name, or Source: NONE. Do not guess. If you cannot find a source URL, return NOT FOUND.
+
+Dev-set result (Charlotte audit shops, 43 rows, untuned first pass): named 36/43, lenient 28/36 = 77.8%, strict 28/36 = 77.8%, wrong 8, correct blanks 2.
