@@ -10,6 +10,11 @@
 #
 # Overrides (environment): PYTHON (interpreter, default venv/Scripts/python.exe or venv/bin/python),
 # CHARLOTTE_DB_SHA256 (expected hash of leads.db).
+#
+# Historical: this was the gate before the Atlanta holdout run (tag stage-f-run) and needs the author's private files
+# (leads.db, the truth set). Since the post-holdout Stage G rewording of src/intake.py it reports FAIL on the
+# frozen-source line for the current tree, by design. To check the code the holdout ran on:
+#   python eval/frozen_check.py --at stage-f-run
 # Needs bash, git, sha256sum and grep (Git for Windows provides all four). Contains no credentials.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2

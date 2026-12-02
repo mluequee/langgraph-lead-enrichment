@@ -81,7 +81,7 @@ LEADS = [
     dict(i=4, n="Echo Barbershop", ws=dict(verdict=NOO, checked="Yes"), d=None, b=None, g=G("ok"), case="both_blank"),
     dict(i=5, n="Foxtrot Barbershop", ws=dict(verdict=NOO, checked="Yes"), d=("Eve", "Echo", "high", "https://e.example/f"),
          b=("Eve", "Echo"), g=G("ok", "Eve", "Echo", url="https://g.example/f"), case="agree"),
-    dict(i=6, n="Golf Barbershop", ws=dict(verdict=OWN, owner_first="Gil", owner_last="Golf", goes_by="[removed]"), d=None,
+    dict(i=6, n="Golf Barbershop", ws=dict(verdict=OWN, owner_first="Gil", owner_last="Golf", goes_by="Gabby Monroe"), d=None,
          b=None, g=G("error", error="timeout after 180s; 2 attempt(s), 240s", cost=0.02), case="gemini_unavailable"),
     dict(i=7, n="Hotel Barbershop", ws=dict(verdict=OWN, owner_first="Hal", owner_last="Hotel", co_owner_first="Ida", co_owner_last="India"),
          d=("Hal", "Hotel", "high", "https://e.example/h"), b=("Hal", "Hotel"),
@@ -101,7 +101,7 @@ LEADS = [
          g=G("disabled", error="Gemini disabled for this batch after: HTTP 402: credits depleted", cost=0.0), case="gemini_unavailable"),
 ]
 NAME_RE = re.compile(r"\b(Anna|Alpha|Ben|Beta|Cara|Gamma|Fred|Foster|Dan|Dalton|Eve|Echo|Hal|Hotel|Ida|India|Lou|Lima|Mia|Mike|Nell|November|"
-                     r"Zed|Zulu|Kay|Kilo|Gil|Golf|Donny|Monroe|Delta|Foxtrot|Juliet|Barbershop|Fake)\b")
+                     r"Zed|Zulu|Kay|Kilo|Gil|Golf|Gabby|Monroe|Delta|Foxtrot|Juliet|Barbershop|Fake)\b")
 
 clean = os.path.join(BASE, "intake", "atlanta_leads_clean.csv")
 os.makedirs(os.path.dirname(clean))

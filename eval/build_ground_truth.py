@@ -26,37 +26,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_XLSX = os.path.join(os.path.dirname(HERE), "Owner Verification Worksheet.xlsx")
 OUT = os.path.join(HERE, "data", "ground_truth.json")
 
-# [comment removed]
-CORRECTIONS = {
-    # [comment removed]
-    "Gordons' Historic Barbershop": ("Both correct", "[note removed]"),
-    "Olde Charlotte Barbershop": ("Both correct", "[note removed]"),
-    # [comment removed]
-    "Major Barbershop": ("Both correct", "[note removed]"),
-    # [comment removed]
-    "J&C Barber Room": ("No owner public", "[note removed]"),
-}
-
-# [comment removed]
-# [comment removed]
-CO_OWNERS = {
-    "Major Barbershop": [("[removed]", "[removed]")],     # [comment removed]
-    "Blendsorial Barbershop": [("[removed]", "[removed]")],       # [comment removed]
-    "Doyenne": [("[removed]", "[removed]")],                  # [comment removed]
-    "La Barberia Barbershop": [("[removed]", "[removed]")],      # [comment removed]
-    "The Barber Lounge": [("[removed]", "[removed]")],        # [comment removed]
-    "The Hair Cave": [("[removed]", "[removed]")],              # [comment removed]
-    "Knights of the Razor | Exclusive": [("[removed]", "[removed]")],  # [comment removed]
-}
-
-# [comment removed]
-NOTE_ALIASES = {
-    "4 gentleman haircuts": ["[removed]"],
-    "Jamie @ Northside Barbershop": ["[removed]", "[removed]"],
-    "Yates Spot Barbershop Charlotte (Inside Walmart)": ["[removed]"],
-    "MODERN CLASSICS (VILLA HEIGHTS)": ["[removed]"],
-    "[name removed]": ["[removed]"],
-}
+# Hand corrections to the truth set (verdict fixes, co-owners, note aliases) name real
+# shops and owners, so they live in a gitignored file, not in this public script:
+# eval/data/truth_corrections.json. Loaded when build() runs.
+CORRECTIONS_FILE = os.path.join(HERE, "data", "truth_corrections.json")
+CORRECTIONS, CO_OWNERS, NOTE_ALIASES = {}, {}, {}
 
 
 def key(name):
@@ -64,16 +38,24 @@ def key(name):
     return " ".join(t for t in norm_tokens(name) if not t.isdigit())
 
 
-CORRECTIONS = {key(k): v for k, v in CORRECTIONS.items()}
-CO_OWNERS = {key(k): v for k, v in CO_OWNERS.items()}
-NOTE_ALIASES = {key(k): v for k, v in NOTE_ALIASES.items()}
+def load_corrections(path=CORRECTIONS_FILE):
+    """Fill CORRECTIONS, CO_OWNERS and NOTE_ALIASES from the private JSON file."""
+    global CORRECTIONS, CO_OWNERS, NOTE_ALIASES
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}. The truth-set corrections hold real names and are "
+                         "kept out of the public repo; restore the file from your private copy.")
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    CORRECTIONS = {key(k): tuple(v) for k, v in d["corrections"].items()}
+    CO_OWNERS = {key(k): [tuple(p) for p in v] for k, v in d["co_owners"].items()}
+    NOTE_ALIASES = {key(k): list(v) for k, v in d["note_aliases"].items()}
 
 
 def cell(v):
     if v is None:
         return ""
     s = str(v).strip()
-    # Worksheet uses "n/a" in some name cells (e.g. Wize has no known surname).
+    # Worksheet uses "n/a" in some name cells (e.g. an owner with no known surname).
     return "" if s.lower() in ("nan", "n/a", "na", "none", "unknown") else s
 
 
@@ -88,6 +70,7 @@ def read_sheet(ws, header_row):
 
 
 def build(xlsx_path):
+    load_corrections()
     wb = openpyxl.load_workbook(xlsx_path, data_only=True)
     ver = read_sheet(wb["Verification"], 2)
     blind = {r["#"]: r for r in read_sheet(wb["Blind Key"], 2)}
@@ -132,7 +115,7 @@ def build(xlsx_path):
             letter = "A" if bk["A is"] == system else ("B" if bk["B is"] == system else None)
             credited = bool(said) and verdict in (f"{letter} correct", "Both correct")
             hist[system] = {"said": said, "credited": credited}
-            # A credited answer the matcher can't see (e.g. "Vance" for Daniel)
+            # A credited answer the matcher can't see (e.g. a nickname the audit credited)
             # becomes an alias, so the scorer reproduces the hand grading.
             if credited and owners and not any(match_person(said, "", p) for p in owners):
                 owners[0]["aliases"].append(said)

@@ -65,7 +65,7 @@ r = R(N("Pablo", None, url="https://booksy.com/p"), G("Pablo", "Varga"))
 check("agree with a fuller name from Gemini: the fuller name is delivered, with Gemini's evidence and Brave's URL alongside",
       r["case"] == "agree" and (r["first"], r["last"]) == ("Pablo", "Varga") and r["evidence"]["evidence_url"] == "https://example.com/g"
       and "https://booksy.com/p" in r["evidence"]["other_evidence_urls"] and r["confidence"] == "high")
-r = R(N("[removed]", "[removed]"), G("Victoria", "Blakemore"))
+r = R(N("Victoria", "Baakemore"), G("Victoria", "Blakemore"))
 check("a spelling slip in the surname is still the same person", r["case"] == "agree")
 r = R(N("Laura", "D."), G("Laura", "Darby"))
 check("an initial that starts the surname is the same person; the full surname is delivered", r["case"] == "agree" and r["last"] == "Darby")
@@ -84,7 +84,7 @@ check("Gemini alone with a surname and evidence: delivered at MEDIUM whatever it
       r["deliver"] and r["confidence"] == "medium" and r["evidence"]["evidence_source"] == "gemini_grounding")
 r = R(None, G("Clarence", "Mabry", url=None))
 check("Gemini alone without any evidence URL is not delivered (a named lead always has evidence)", not r["deliver"])
-r = R(N("Niki", "Baakemore"), G("[removed]", "[removed]"))
+r = R(N("Niki", "Baakemore"), G("Victoria", "Baakemore"))
 check("different people (co-owners): nobody delivered, both candidates kept with sources",
       r["case"] == "conflict" and not r["deliver"] and [c["source"] for c in r["candidates"]] == ["brave", "gemini"]
       and all(c["evidence_url"] for c in r["candidates"]))

@@ -58,7 +58,7 @@ INSTRUCTIONS = [
     ("", None),
     ("EVIDENCE RULES", "A stylist or head-barber title, reviews and testimonials are NOT evidence of ownership. Record the main source's type in source_type and URL in source_url; a second source is optional."),
     ("CO-OWNERS", "If sources name two owners, put the second in co_owner_first / co_owner_last. A pipeline answer naming either will be scored correct."),
-    ("GOES-BY", "A nickname or shop name the owner uses (for example '[alias removed]'). A pipeline answer using it is scored as a partial match."),
+    ("GOES-BY", "A nickname or shop name the owner uses (for example 'Gabby Monroe'). A pipeline answer using it is scored as a partial match."),
 ]
 
 

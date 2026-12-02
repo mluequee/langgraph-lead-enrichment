@@ -1,4 +1,5 @@
-"""Offline test of the relevance gate, built from real strings in the Phase 10 peek."""
+"""Offline test of the relevance gate, adapted from search results seen in the Phase 10 peek.
+Person names and profile URLs are made up; business names and cities are kept."""
 import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -21,7 +22,7 @@ CASES = [
     ("who's Next Barber Shop", "K Ortega - Owner & Master Stylist at Major Bar", LI + "k-ortega-9d4e431f/", False),
     ("Who's Next Barber Shop", "Simon Lark - Barber/manager/teacher/owner at Who's next", LI + "simon-lark-9bfe7881/", True),
     ("Legendary Cuts @ University", "Legendary Cuts @ University | Charlotte", "https://example.com/1", True),
-    ("Wilmar Barber Shop", "Dale Kent - Owner/Barber at Wil-Mar Barber Shop and Mt. ...", "https://www.linkedin.com/in/andre-fields-5b866f1a/", True),
+    ("Wilmar Barber Shop", "Andre Fields - Owner/Barber at Wil-Mar Barber Shop and Mt. ...", "https://www.linkedin.com/in/andre-fields-5b866f1a/", True),
     ("Wilmar Barber Shop", "Wil-Mar Barber Shop - Concord, NC", "https://www.yelp.com/biz/wil-mar-barber-shop-concord", True),
     ("Wilmar Barber Shop", "Wil-Mar Service Center, Inc | Better Business Bureau", "https://www.bbb.org/us/nc/concord/profile/auto-repair/wil-mar-service-center-inc", False),
     ("The Elects Barbershop/ book.thecut.co/theelects", "Nolan Ashby (@theelectsbarbershop)", "https://www.instagram.com/theelectsbarbershop/", True),

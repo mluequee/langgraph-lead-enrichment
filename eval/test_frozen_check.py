@@ -125,8 +125,30 @@ real_old = fc._git_show("src/intake.py")
 if real_old is None:
     print("SKIP git not available or stage-e-done tag missing: real-repository checks skipped")
 else:
+    # The holdout ran on the tagged commits below: each must PASS exactly as the rule says (7 denylist entries added).
+    for tag in ("stage-f-run", "stage-f-recorded", "stage-f-c2-recorded"):
+        if fc._committed(tag)("src/intake.py") is None:
+            print(f"SKIP tag {tag} missing: check skipped")
+            continue
+        st, n, p = fc.git_frozen_check(at=tag)
+        check(f"holdout tag {tag} vs stage-e-done: PASS with 7 added entries (reasons: {p})", st == "PASS" and n == 7)
+    # The working tree: the four strict files must still be IDENTICAL. src/intake.py may also carry the Stage G
+    # rewording (comment lines and denylist reason text only); with comments dropped and reasons blanked, it must
+    # still be the frozen file plus added entries, so any behaviour change is still caught.
     st, n, p = fc.git_frozen_check()
-    check(f"real tree vs stage-e-done: PASS with {n} added entries (reasons: {p})", st == "PASS")
+    strict_hits = [x for x in p if not x.startswith("src/intake.py")]
+    check(f"working tree: the four strict files are identical to stage-e-done (problems: {strict_hits})",
+          st != "UNKNOWN" and not strict_hits)
+    def neutral(text):
+        out = []
+        for l in text.replace("\r\n", "\n").split("\n"):
+            if l.strip().startswith("#"):
+                continue
+            m = fc._ENTRY.match(l)
+            out.append(f'    "{m.group("key")}": "R",' if m else l)
+        return "\n".join(out)
+    ok, n_neutral, p_neutral = fc.check_intake(neutral(real_old), neutral(fc._working("src/intake.py")))
+    check(f"working tree: src/intake.py differs only by added entries plus comment/reason wording (problems: {p_neutral})", ok)
     lines = real_old.replace("\r\n", "\n").split("\n")
     end = next(i for i, l in enumerate(lines) if l.startswith("}") and i > next(j for j, x in enumerate(lines) if x.startswith("PLACE_ID_DENYLIST")))
     with_new = "\n".join(lines[:end] + [NEW1.rstrip("\n")] + lines[end:])
@@ -134,10 +156,18 @@ else:
     check("the REAL intake.py with one entry inserted before the closing brace passes, count 1", ok and n == 1)
     ok, n, p = fc.check_intake(real_old, "\n".join(lines[:end + 1] + ["PLACE_ID_DENYLIST.update({})"] + lines[end + 1:]))
     check("the REAL intake.py with a line added right after the block fails", not ok)
-    for cmd, label in (([sys.executable, os.path.join(HERE, "frozen_check.py")], "eval/frozen_check.py"),
-                       ([sys.executable, os.path.join(HERE, "seal_holdout.py"), "--check-frozen"], "eval/seal_holdout.py --check-frozen")):
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        check(f"{label} exits 0 and prints PASS on the real tree", r.returncode == 0 and "frozen source check: PASS" in r.stdout)
+    if fc._committed("stage-f-run")("src/intake.py") is not None:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "frozen_check.py"), "--at", "stage-f-run"],
+                           capture_output=True, text=True, timeout=120)
+        check("eval/frozen_check.py --at stage-f-run exits 0 and prints PASS", r.returncode == 0 and "frozen source check: PASS" in r.stdout)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "frozen_check.py"), "--at"], capture_output=True, text=True, timeout=60)
+    check("eval/frozen_check.py with a bad argument exits 2 with usage", r.returncode == 2 and "usage" in r.stdout)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "frozen_check.py")], capture_output=True, text=True, timeout=120)
+    check("eval/frozen_check.py on the working tree prints a status line with a matching exit code",
+          "frozen source check: " in r.stdout and (r.returncode == 0) == ("frozen source check: PASS" in r.stdout))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "seal_holdout.py"), "--check-frozen"], capture_output=True, text=True, timeout=120)
+    check("eval/seal_holdout.py --check-frozen prints a status line with a matching exit code",
+          "frozen source check: " in r.stdout and (r.returncode == 0) == ("frozen source check: PASS" in r.stdout))
 
 print("\nFrozen-check tests passed." if not failures else f"\n{len(failures)} FAILED: {failures}")
 sys.exit(1 if failures else 0)

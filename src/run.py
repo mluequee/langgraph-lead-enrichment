@@ -17,10 +17,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
+import paths
+paths.load_env()   # API keys from .env (or $LANGGRAPH_ENV_FILE) before graph builds its clients
+
 import export
 import gemini_path
 import intake
-import paths
 import graph
 from cost import LeadCost
 from db import LeadDatabase
@@ -204,7 +206,10 @@ def process_leads_batch(workers: int = DEFAULT_WORKERS, data_dir=None):
     logger.info(f"  Total tokens: {cost_summary.total_tokens:,}")
     logger.info(f"  Brave API calls: {cost_summary.brave_calls}")
     logger.info(f"  Estimated cost: ${cost_summary.estimated_cost_usd():.2f}")
-    logger.info(f"  Avg cost per lead: ${cost_summary.estimated_cost_usd() / len(leads):.4f}\n")
+    if leads:
+        logger.info(f"  Avg cost per lead: ${cost_summary.estimated_cost_usd() / len(leads):.4f}\n")
+    else:
+        logger.info("  Avg cost per lead: n/a (no leads processed)\n")
 
     logger.info(f"  LangGraph processing errors: {langgraph_errors}\n")
     logger.info(f"{'='*80}\n")

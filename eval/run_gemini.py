@@ -19,7 +19,7 @@ Two results CSVs per run, both in the harness format (gitignored: real names):
 Cost: grounding is NOT available on the free tier for Gemini 3.x (pricing page, 2026-10-05).
 It needs a billing-enabled project: 5,000 grounded searches/month free (shared across 3.x),
 then $14 per 1,000 searches, plus tokens. Always asks before spending, unless --yes.
-The key is read from the repo's usual secrets file via load_dotenv and is never printed.
+The key is read by paths.load_env() (see src/paths.py) and is never printed.
 
 Like the Brave path, these 55 rows are the DEVELOPMENT set: nothing here is a listing number.
 """
@@ -34,7 +34,6 @@ import time
 from datetime import datetime
 
 import requests
-from dotenv import load_dotenv
 
 EVAL = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(EVAL)
@@ -46,7 +45,9 @@ from run_regression import (GT, DB, FIELDS, key, select, excluded_rows,   # noqa
 import intake                                                              # noqa: E402
 import evidence                                                            # noqa: E402
 
-load_dotenv(r"C:\Users\marvi\.secrets\langgraph.env")
+import paths                                                               # noqa: E402
+
+paths.load_env()   # GEMINI_API_KEY from $LANGGRAPH_ENV_FILE, <repo>/.env or ~/.secrets/langgraph.env; never printed
 
 # The prompt, parsing, grounding reader and cost estimate live in gemini_path.py (the pipeline's Gemini path)
 # and are imported here UNCHANGED, so the experiment script and the pipeline can never drift apart.

@@ -8,6 +8,23 @@ EXPORT_PATH = os.path.join(ROOT, "enriched_leads.csv")
 BATCH_STATS_PATH = os.path.join(ROOT, "batch_stats.csv")
 
 
+def load_env(root=ROOT):
+    """Load API keys into the environment before anything reads them. Returns the file used, or None.
+
+    The first file that exists wins: $LANGGRAPH_ENV_FILE, then <repo>/.env (the README's `cp .env.example .env`),
+    then ~/.secrets/langgraph.env (the author's machine). Keys already set in the environment are never
+    overwritten, and no value is ever printed.
+    """
+    from dotenv import load_dotenv
+    candidates = [os.environ.get("LANGGRAPH_ENV_FILE", ""), os.path.join(root, ".env"),
+                  os.path.join(os.path.expanduser("~"), ".secrets", "langgraph.env")]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            load_dotenv(path, override=False)
+            return path
+    return None
+
+
 # --- Stage F: a per-dataset data folder -----------------------------------------------------------
 # `--data-dir` (setup_database.py, run.py) puts the database, export, batch stats, skipped-leads file and
 # debug log in ONE folder, so a second city can never touch the Charlotte files above. Without the

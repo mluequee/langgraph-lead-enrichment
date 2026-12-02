@@ -114,18 +114,35 @@ finalize
 git clone https://github.com/mluequee/langgraph-lead-enrichment.git
 cd langgraph-lead-enrichment
 python -m venv venv
-venv\Scripts\activate  # Windows
+venv\Scripts\activate          # Windows (macOS/Linux: source venv/bin/activate)
 pip install -r requirements.txt
-cp .env.example .env
-# Fill in your API keys in .env
+cp .env.example .env            # then fill in your API keys in .env
 ```
+Keys are read from `.env` in the repo root. To keep them outside the repo, set `LANGGRAPH_ENV_FILE` to the path of your keys file instead.
 
 ### Run a batch
+Put your leads in a CSV with these columns: `business_name, website, address, phone, id` (`id` is any unique ID, for example the Google Place ID). Each dataset gets its own folder under `data/`:
 ```bash
-python src/setup_database.py  # Initialize leads.db
-python src/run.py             # Process all leads (Gemini is off; --gemini opts in and costs money)
-# Output: langgraph_debug.log (DEBUG), console (INFO), enriched_leads.csv, skipped_leads.csv
+python src/setup_database.py --data-dir data/mycity --csv my_leads.csv
+python src/run.py --data-dir data/mycity      # Gemini is off; --gemini opts in and costs money
 ```
+Everything is written to `data/mycity/`: `leads.db`, `enriched_leads.csv`, `skipped_leads.csv`, `batch_stats.csv` and `langgraph_debug.log`. Without `--data-dir` the scripts use the author's Charlotte files in the repo root, which are not published.
+
+### Run the tests
+The tests need no API keys and make no network calls.
+```bash
+for t in eval/test_*.py; do python "$t" || echo "FAILED: $t"; done            # macOS/Linux/Git Bash
+Get-ChildItem eval\test_*.py | ForEach-Object { python $_.FullName }        # Windows PowerShell
+```
+Two scorer checks need the private hand-verified truth set (real owner names, not published) and print `SKIP` without it.
+
+### Verify the holdout code was frozen
+The commit the Atlanta holdout ran on is tagged `stage-f-run`. This checks it against the frozen `stage-e-done` code (only 7 denylist entries added, every other file identical):
+```bash
+git fetch --tags
+python eval/frozen_check.py --at stage-f-run
+```
+On the current code the same check reports two changed lines: after the holdout, the denylist comment and reason text in `src/intake.py` were reworded so no business name sits in public code. The denylist entries themselves are unchanged.
 
 ---
 

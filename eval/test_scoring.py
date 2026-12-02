@@ -21,7 +21,11 @@ EXPECTED = {"LangGraph": (17, 41), "n8n": (18, 27)}   # (correct, named), audit 
 
 def load():
     if not os.path.exists(GT):
-        raise SystemExit(f"Missing {GT}. Run build_ground_truth.py first.")
+        # The truth set is private (hand-verified owner names), so a public clone skips this test. The Stage F gate
+        # (eval/gate.sh) still requires "Scorer trusted.", so a missing file can never pass the gate.
+        print(f"SKIP missing {GT}: the hand-verified truth set is private (not in the public repo). "
+              "Scorer checks skipped, scorer NOT verified on this machine.")
+        raise SystemExit(0)
     with open(GT, encoding="utf-8") as f:
         return json.load(f)
 
@@ -55,18 +59,18 @@ def test_reproduces_audit_totals():
 
 
 def test_matcher_rules():
-    t = {"kind": "owner", "owners": [{"first": "Dale", "last": "Carver", "aliases": []}]}
-    assert judge("Dale", "Carver", t) == "full"
-    assert judge("Dale", "", t) == "partial"          # first name only
-    assert judge("Dale", "Smith", t) == "wrong"       # right first, wrong surname
-    assert judge("G", "Carver", t) == "wrong"         # initial first names are not matched
+    t = {"kind": "owner", "owners": [{"first": "Rory", "last": "Benson", "aliases": []}]}
+    assert judge("Rory", "Benson", t) == "full"
+    assert judge("Rory", "", t) == "partial"          # first name only
+    assert judge("Rory", "Smith", t) == "wrong"       # right first, wrong surname
+    assert judge("R", "Benson", t) == "wrong"         # initial first names are not matched
     assert judge("<UNKNOWN>", "<UNKNOWN>", t) == "blank"   # pipeline's real no-result output
     assert judge("Unknown", "Unknown", t) == "blank"       # extract_owner prompt's no-result output
     assert judge("", "", t) == "blank"
-    assert judge("Dale", "<UNKNOWN>", t) == "partial"      # first name found, surname sentinel
-    assert judge("Dale", "Unknown", t) == "partial"
-    w = {"kind": "owner", "owners": [{"first": "Wize", "last": None, "aliases": []}]}
-    assert judge("Wize", "<UNKNOWN>", w) == "full"         # truth has no surname
+    assert judge("Rory", "<UNKNOWN>", t) == "partial"      # first name found, surname sentinel
+    assert judge("Rory", "Unknown", t) == "partial"
+    w = {"kind": "owner", "owners": [{"first": "Ezra", "last": None, "aliases": []}]}
+    assert judge("Ezra", "<UNKNOWN>", w) == "full"         # truth has no surname
     n = {"kind": "no_owner", "owners": []}
     assert judge("Unknown", "Unknown", n) == "correct_blank"
     assert judge("Jen", "", n) == "wrong"             # a name on a no-owner shop is invented

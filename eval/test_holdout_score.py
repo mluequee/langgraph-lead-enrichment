@@ -63,7 +63,7 @@ LEADS = [
     (3, "Delta Barbershop", "", dict(verdict=hc.VERDICT_OWNER, owner_first="Dan", owner_last="Dalton"), None),
     (4, "Echo Barbershop", "", dict(verdict=hc.VERDICT_NO_OWNER, checked="Yes"), None),
     (5, "Foxtrot Barbershop", "", dict(verdict=hc.VERDICT_NO_OWNER, checked="Yes"), ("Eve", "Echo", "medium", "https://e.example/f")),
-    (6, "Golf Barbershop", "", dict(verdict=hc.VERDICT_OWNER, owner_first="Gil", owner_last="Golf", goes_by="[removed]"), ("Donny", "Monroe", "medium", "https://e.example/g")),
+    (6, "Golf Barbershop", "", dict(verdict=hc.VERDICT_OWNER, owner_first="Gil", owner_last="Golf", goes_by="Gabby Monroe"), ("Gabby", "Monroe", "medium", "https://e.example/g")),
     (7, "Hotel Barbershop", "", dict(verdict=hc.VERDICT_OWNER, owner_first="Hal", owner_last="Hotel", co_owner_first="Ida", co_owner_last="India"), ("Ida", "India", "high", "https://e.example/h")),
     (8, "India Barbershop", "", dict(verdict=hc.VERDICT_AMBIGUOUS), ("Zed", "Zulu", "high", "https://e.example/i")),
     (9, "Juliet Barbershop", "", dict(verdict=hc.VERDICT_UNDETERMINED), None),
@@ -72,7 +72,7 @@ LEADS = [
     (12, "Lima Barbershop", "chain_overlap:Lima Charlotte", dict(verdict=hc.VERDICT_OWNER, owner_first="Lou", owner_last="Lima"), ("Lou", "Lima", "high", "https://e.example/l")),
     (13, "Mike Barbershop", "", dict(verdict=hc.VERDICT_OWNER, owner_first="Mia", owner_last="Mike"), ("Mia", "Mike", "high", "")),
 ]
-NAMES = ["Anna", "Alpha", "Dana Delta", "Eve Echo", "Donny", "Ida India", "Zed", "Lou Lima", "Mia Mike", "Cara", "Dalton"]
+NAMES = ["Anna", "Alpha", "Dana Delta", "Eve Echo", "Gabby", "Ida India", "Zed", "Lou Lima", "Mia Mike", "Cara", "Dalton"]
 
 clean = os.path.join(BASE, "intake", "atlanta_leads_clean.csv")
 os.makedirs(os.path.dirname(clean))
@@ -110,14 +110,22 @@ for name in ("batch_stats.csv", "skipped_leads.csv", "langgraph_debug.log", "con
         f.write("synthetic\n")
 
 # --- the seal ---------------------------------------------------------------------------------------------------------
-printed = sl.seal(sealed)
+# The frozen-source value comes from the live repository, which no longer matches stage-e-done after the post-holdout
+# Stage G rewording (see eval/frozen_check.py). Stub it to PASS here so this checks what SEAL.txt records; the FAIL
+# path is stubbed and checked below.
+_real_frozen = sl.frozen_check.git_frozen_check
+sl.frozen_check.git_frozen_check = lambda: ("PASS", 7, [])
+try:
+    printed = sl.seal(sealed)
+finally:
+    sl.frozen_check.git_frozen_check = _real_frozen
 seal_txt = open(os.path.join(sealed, "SEAL.txt"), encoding="utf-8").read()
 check("the seal prints counts only: no business name, no owner name", not any(n in " ".join(printed) for n in NAMES + ["Barbershop"]))
 check("SEAL.txt holds no name either", not any(n in seal_txt for n in NAMES + ["Barbershop"]))
 check("SEAL.txt records the export hash, the database hash, the git commit and the frozen-source diff",
       f"sha256 enriched_leads.csv: {hc.file_sha256(os.path.join(sealed, 'enriched_leads.csv'))}" in seal_txt
       and f"sha256 leads.db: {hc.file_sha256(dbp)}" in seal_txt and "git_commit: " in seal_txt
-      and sl.read_seal(sealed)["frozen_source_check"] in ("PASS", "UNKNOWN") and sl.read_seal(sealed)["denylist_lines_added"].isdigit()
+      and sl.read_seal(sealed)["frozen_source_check"] == "PASS" and sl.read_seal(sealed)["denylist_lines_added"] == "7"
       and "frozen_src_diff_lines" not in sl.read_seal(sealed))
 s = sl.read_seal(sealed)
 check("SEAL.txt counts: 14 leads = 9 found (the Ambiguous lead was named too) + 3 no_owner_found + 1 error + 1 skipped; 1 found without evidence",

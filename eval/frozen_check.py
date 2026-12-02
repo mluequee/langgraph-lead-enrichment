@@ -1,6 +1,7 @@
 """Is the pipeline code the cold run uses still the frozen stage-e-done code? (protocol section 1 and the Amendments entry)
 
-    python eval/frozen_check.py            # prints PASS or FAIL, exit code 0 or 1
+    python eval/frozen_check.py                  # the working tree: prints PASS or FAIL, exit code 0 or 1
+    python eval/frozen_check.py --at stage-f-run  # a committed tree instead (here: the Atlanta holdout run)
 
 The rule:
   * src/graph.py, src/reconcile.py, src/gemini_path.py and src/evidence.py must be IDENTICAL to stage-e-done;
@@ -11,6 +12,10 @@ The rule:
 
 Standard library plus git only: no network, no keys, no pipeline import. The comparison is of file TEXT (line
 endings normalised), working tree against `git show stage-e-done:<path>`, so an uncommitted edit counts too.
+After the holdout (2026-11-24, Stage G) the denylist comment and reason text in src/intake.py were reworded so that
+no business name sits in the public code. That edit changes no behaviour (the denylist keys are unchanged), but this
+rule forbids changed lines, so the working tree now reports FAIL. The code that ran the holdout is tagged:
+`--at stage-f-run` (and stage-f-recorded, stage-f-c2-recorded) PASSes with 7 added entries.
 Used by eval/seal_holdout.py (which records PASS/FAIL and the number of added denylist entries in SEAL.txt) and by
 the stage F gate script.
 """
@@ -113,13 +118,34 @@ def _working(path):
         return None
 
 
-def git_frozen_check():
-    """The real check: the working tree against stage-e-done."""
-    return check_frozen(_git_show, _working)
+def _committed(ref):
+    """Reader for a committed tree: `git show <ref>:<path>`."""
+    def read(path):
+        try:
+            r = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:{path}"], capture_output=True, timeout=60)
+        except Exception:
+            return None
+        return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
+    return read
 
 
-def main():
-    status, added, problems = git_frozen_check()
+def git_frozen_check(at=None):
+    """The real check: the working tree (or the committed tree `at`, a tag or commit) against stage-e-done."""
+    return check_frozen(_git_show, _committed(at) if at else _working)
+
+
+def main(argv=None):
+    """argv: the command-line arguments (None, as when eval/seal_holdout.py calls main(), means none)."""
+    argv = argv or []
+    at = None
+    if argv:
+        if len(argv) != 2 or argv[0] != "--at":
+            print("usage: python eval/frozen_check.py [--at <tag or commit>]")
+            return 2
+        at = argv[1]
+    status, added, problems = git_frozen_check(at)
+    if at:
+        print(f"checking {at} (committed tree), not the working tree")
     print(f"frozen source check: {status}   (added denylist entries: {added})")
     for p in problems:
         print("  - " + p)
@@ -127,4 +153,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
