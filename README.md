@@ -28,6 +28,19 @@ Full scorer output: [`eval/HOLDOUT_RESULT.md`](eval/HOLDOUT_RESULT.md) and [`eva
 
 Earlier versions reported a hit rate against the old n8n workflow and counted about 40 leads as "LangGraph-only wins." That measured how often a name was filled in, not whether it was right. A blinded, hand-verified audit in September 2026 found that when the pipeline wrote a name it was right 17 of 41 times (41%), against 18 of 27 (67%) for the n8n workflow. The rebuild that followed (evidence-or-blank rules, location anchoring, a second Gemini path and reconciliation) is what the Atlanta holdout above measures.
 
+## Comparison with Clay (same 45 leads, same hand-verified owners)
+
+After the build was closed I ran the same Atlanta sample through Clay's research tool (Claygent, Argon model) as an outside reference point. The prompt was frozen before the run, the scorer was committed before the run, and nothing was changed afterward. Clay only saw the business name, website, address and phone.
+
+| Configuration | Names delivered | Correct, lenient | Correct, strict | Wrong | Correct blanks |
+|---|---|---|---|---|---|
+| Clay Claygent, frozen prompt | 28 of 43 | 19/28 = 67.9% (49% to 82%) | 17/28 = 60.7% (42% to 76%) | 9 | 2 of 5 |
+| Brave + Gemini, reconciled (this repo) | 23 of 43 | 17/23 = 73.9% (54% to 87%) | 16/23 = 69.6% (49% to 84%) | 6 | 4 of 5 |
+
+Precision is statistically indistinguishable, because the intervals overlap almost entirely, so I do not claim a winner. Clay found 2 more correct owners and made 3 more wrong ones. Cost per correct name was about $0.36 for Clay (135 credits at the $0.05 list price) against about $0.12 for this pipeline, roughly 3 times. Every Clay name came with a source URL, including the 9 wrong ones, so a source link shows where a name came from, not that it is right. Treat any Clay owner name as unverified until checked.
+
+Full scorer output: [`eval/HOLDOUT_RESULT_CLAY.md`](eval/HOLDOUT_RESULT_CLAY.md). Prompt: `eval/clay_prompt_v1.txt`.
+
 ---
 
 ## How it works
