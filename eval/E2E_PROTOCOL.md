@@ -1,0 +1,222 @@
+# End-to-End Lead System: Master Protocol (phase 0)
+
+**Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
+
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. Two items are still open and are closed by dated amendment: Appendix A (fit definition, written by Marvin) before any L2 label is entered, Charlotte or Nashville; and the D6 census ZIP before the `e2e-sealed-run` tag.
+
+---
+
+## 0. Scope and authority
+
+- Governs the end-to-end build (phases 1 to 8 in `End-to-End-Build-Plan`): source, intake, qualify, owner name, contact, score and route, CRM sync, report.
+- The system stops at lead data. No drafting, sending, follow-ups or reply handling.
+- `eval/HOLDOUT_PROTOCOL.md` (the Atlanta protocol) is not changed. Its recorded Get Persons and Clay results stand.
+- Stage appendices (B to G) are added by amendment, each committed before that stage's first dev scoring run. **All appendices must be committed before the Nashville freeze tag (section 9).**
+- Where this file and an appendix disagree, the later dated amendment governs, as in the Atlanta protocol.
+
+## 1. Definitions
+
+| Term | Meaning |
+|---|---|
+| Lead | One business record produced by the sourcing job. |
+| lead_key | Stable ID: `ovt:<overture id>` for Overture records, `gpl:<place id>` for option C records. Thread ID for the lead graph. |
+| Source query | The frozen rule that selects records from Overture and option C (section 3). |
+| Frame | Every lead the frozen sourcing job writes for the holdout area, before intake, qualify or any other filter. |
+| Dev set | Charlotte data. May be looked at, tuned on and rerun. Never the source of a README or listing number. |
+| Holdout | The Nashville, TN sample. Run once, cold, after truth is frozen. |
+| Truth | Labels Marvin enters by hand, blind to system output, then freezes with a hash. |
+| Sealed run | The single holdout run, on the frozen commit, with caching off. |
+| Owner-bearing | A lead whose owner truth is "Owner found". |
+
+## 2. Sets
+
+### 2.1 Dev set: Charlotte
+
+- **Owner and contact dev set:** the 55-row hand list (Verification sheet of `Owner Verification Worksheet.xlsx`, via `eval/data/ground_truth.json`). Owner truth already exists. Email labels are added in phase 4.
+- **Source, intake and qualify dev set:** (D7) a new sample of 45 drawn from the Charlotte frame (section 3 query, `addresses[1].locality` = Charlotte, case-insensitive) in the release-2026-11-18.0 pull already on disk (`data/overture/nc_sc_places.parquet`, 440 rows). Seed in section 4.3. Labeled with fields L1 and L2 only (section 5). This also rehearses the worksheet and the labeling pass before Nashville.
+- The Charlotte files that hold Google-sourced names and addresses are used for dev only and are never published. The keep, replace or delete decision on them stays open and is outside this protocol.
+
+### 2.2 Holdout: Nashville, TN
+
+- One sample of 45 from the Nashville frame (section 4). Labeled once for every stage, frozen, run once.
+- Every stage score and the compound number come from that one sealed run.
+- Atlanta is not reused (reasons recorded in `End-to-End-Build-Plan`).
+
+### 2.3 Stage-0 coverage (recorded 2026-12-08)
+
+- Overture coverage of the Charlotte hand list: **45 of 55 = 81.8%, Wilson 95% [69.7%, 89.8%]**, so the tier is Overture plus option C. Commit `7040dc4`, Overture release 2026-11-18.0.
+- **Limit, stated wherever this number appears:** the reference list came from the n8n Google Places pull, filtered by the n8n qualifier. The 81.8% is Overture's recall of Google-listed, n8n-qualified Charlotte shops, not of every storefront in the area.
+
+## 3. Source query (frozen rule, D2)
+
+- **Overture:** keep a record if `taxonomy.primary` = `barber`, or `names.primary` contains "barber" (case-insensitive).
+  - Charlotte evidence: this rule keeps 44 of the 45 confirmed matches and cuts the Charlotte frame from 1,884 rows (broad barber/hair keyword) to 440. The broad keyword is mostly hair salons, spas and supply stores (taxonomy counts in `data/overture/keyword_summary.txt`), so a random 45 from it would leave about 10 shops to score owner and email on.
+- **Option C (gap fill):** Google Places discovery for "barber shop" inside the same area. Only the Place ID is stored. Name, phone and address come from the shop's own website, never from Google. How option C finds are matched against Overture records, and what a lead holds when the shop has no website, are fixed in appendix B (phase 2) before Nashville.
+- Overture release: the release current on the Nashville pull date. The exact release string and the frame file's SHA-256 are recorded.
+- The rule may be changed on Charlotte during phase 2 by amendment. It is frozen at the section 9 tag.
+
+## 4. Nashville frame, draw and seeds
+
+### 4.1 Area (D3)
+
+- Bounding box around Nashville-Davidson County: latitude 35.96 to 36.41, longitude -87.06 to -86.51, plus address region = TN. The frame is the box, not the county: small slivers of neighboring counties fall inside it.
+- Checked 2026-12-08 against the county's extents in the Census county boundary file (latitude 35.968 to 36.405, longitude -87.054 to -86.516). A boundary file is not Nashville business data.
+- Option C discovery uses the same box.
+
+### 4.2 Draw
+
+1. The sourcing job runs once on the frozen commit and writes the frame.
+2. A validator prints counts only: frame size, Overture count, option C count, release string, frame hash. No names on the console.
+3. Sort the frame's `lead_key` values ascending (Python string order). Draw with `random.Random(SEED).sample(sorted_keys, k)`.
+4. k = 45. If the frame holds 45 or fewer, take all.
+5. No skim, denylist edit or hand filter happens before the draw or before the run. The intake denylist is frozen at the protocol commit and gets **no Nashville entries, ever**. A hand-edited list is not part of an automated system.
+
+### 4.3 Seeds (fixed here, before any data exists)
+
+- Nashville holdout: **20261211**
+- Charlotte dev sample (section 2.1): **20261212**
+
+### 4.4 Expected size
+
+- About 45 drawn. If about two thirds turn out qualified, about 30 leads carry owner and email truth. At that size a 95% interval spans roughly ±15 to 17 points. State this with every holdout number.
+
+## 5. Truth labeling (Nashville, one blind pass)
+
+**When:** after the section 9 tag and the draw, before the cold run. No system output exists yet, so the pass is blind by construction.
+
+**Worksheet:** built from the sample with source fields only: lead_key, the name (or "no stored name" with the Place ID), address, phone, website, socials. It has no column for any system output.
+
+| Field | Values | Who gets it | Rules |
+|---|---|---|---|
+| L1 operating | yes / no / unsure | All 45 | A business is operating now at the listed location. Evidence: its own site or social posts within 12 months, a current listing with recent reviews, a sign photo. Record the evidence type. |
+| L2 qualified | qualified / not qualified / unsure, plus a reason code | All 45 | Apply appendix A as written. Only appendix A's reason codes. |
+| L3 owner | Owner found (full name, source type) / No owner public / Not determined | Leads with L2 = qualified or unsure | Same rules as the Atlanta worksheet: the same source-type list, about 8 minutes per lead, "No owner public" only after every source type is checked. |
+| L4 email | One or more published addresses, each tagged owner or shop, with where found / None public / Not determined | Leads with L2 = qualified or unsure | Check, in order: own site, Facebook, Instagram, the business's own listings. About 4 minutes per lead. Only addresses published by the business or its owner count. |
+
+- **Time:** about 2.5 hours for L1 and L2 on 45 leads, plus about 6 hours for L3 and L4 on about 30 leads. Plan two Friday windows. Labeling across two sessions is fine because no output exists yet.
+- **Freeze:** when the worksheet is complete, its SHA-256 goes in `FREEZE.txt`. The scorer refuses to run if the hash differs.
+- **Post-unblinding corrections** go in a footnote only. The recorded headline stays blind truth (Atlanta D6).
+
+## 6. Stages, metrics and where each is measured
+
+All proportions carry Wilson 95% intervals. "Not determined" and "unsure" truth rows are excluded from the stage that needs them and counted in the report.
+
+| Stage | Holdout metric (sealed run) | Truth used | Dev measure |
+|---|---|---|---|
+| Source | Frame counts by source (Overture, option C). Source precision: L1 = yes over L1 labeled. Duplicates created by a second sourcing pass: must be 0. Recall: see D6. | L1 | Charlotte coverage (done); Charlotte rerun duplicates |
+| Intake | Skips by reason; skipped leads truth calls qualified (should be 0) | L2 | Charlotte dev sample |
+| Qualify | Precision and recall of "qualified". A system `needs_review` counts as not qualified for P/R and is reported separately. | L2 | Charlotte dev sample |
+| Owner | Frozen Get Persons, graded exactly as `eval/score_holdout_c2.py`: named, lenient and strict precision, wrong, correct blanks, coverage of owner-bearing | L3 | Charlotte 55 (done; no tuning) |
+| Contact | Email precision over delivered (all and email_ready only), coverage over leads with a published email, correct blanks over "None public", owner vs shop tag agreement, verifier status counts | L4 | Charlotte 55 email labels |
+| Score and route | System route against expected route (rule applied to truth fields): agreement and a 4x4 table | L1, L2, L4, source phone | Unit test per rule |
+| CRM sync | Second sync of the sealed batch creates 0 HubSpot records; record and association counts match the database | none | Planted-duplicate test on Charlotte (appendix F) |
+| Report | Every number equals a direct database query | none | Same test |
+
+- **Email match rule:** lowercase and trim both sides. A delivered address is correct if it equals any published address in L4.
+- **Expected route:** the phase 5 rule, applied to L1, L2, L4 and the phone field from the source. Written in appendix E before Nashville.
+- **Field evidence check:** every delivered field carries a source URL, retrieval date and source text, and the value appears in that text. Reported as a count of failures; must be 0.
+
+## 7. Compound number
+
+- **Denominator:** N = the leads drawn (45).
+- **A lead counts as a success when all of these hold:**
+  1. System route is email_ready or phone_or_visit.
+  2. L2 truth = qualified.
+  3. Owner is correct: the delivered name grades strict-correct, or it is a correct blank where L3 = No owner public.
+  4. If an email is delivered, it is correct by the section 6 rule.
+- **Reported:** strict compound (as above); lenient compound (owner lenient-correct); each also over the leads whose expected route is email_ready or phone_or_visit; and a secondary line that also requires system route = expected route.
+- Leads with L3 or L4 = Not determined, or L2 = unsure, count in N and cannot be successes. This is the honest direction: the compound number never gets larger by excluding rows.
+- Measured directly on the sealed run, never calculated from stage rates.
+
+## 8. Scorers
+
+- One scorer per stage plus one for the compound number, under `eval/`, each with an offline test on synthetic fixtures only.
+- Each scorer is committed before the run it scores. The Nashville scorers are committed before the section 9 tag.
+- The owner scorer reuses the grading functions of `eval/score_holdout_c2.py`, imported, or copied with a test proving identical output on the same fixtures.
+- Console and tracked files: counts only, no owner or business names. Row-level output goes to gitignored folders.
+- Scorers check `FREEZE.txt` and stop on a hash mismatch.
+
+## 9. Freeze points
+
+- **Protocol commit:** this file plus the seeds. Tag `e2e-protocol`.
+- **Frozen Get Persons check (D8):** `eval/frozen_check.py` already fails on clean `main` because the Stage G reword of `src/intake.py` changed only denylist reason text (`--at stage-f-run` passes). Proposal: a new `eval/e2e_frozen_check.py` that checks `src/graph.py`, `reconcile.py`, `gemini_path.py` and `evidence.py` are byte-identical to `stage-e-done`, and `src/intake.py` to `e2e-protocol`. `eval/frozen_check.py` stays untouched and is documented as covering the Atlanta protocol only. Phase 1 confirms the four files still match `stage-e-done` before the new check is trusted.
+- **Nashville freeze tag `e2e-sealed-run`:** all appendices, scorers and the sourcing rule committed; all tests pass; the new frozen check passes; `git status` clean. After this tag, `git diff e2e-sealed-run -- src/ eval/` must be empty until the result is recorded.
+- **After the result is recorded:** any code change turns Nashville into a dev set.
+
+## 10. Run rules (sealed run)
+
+- Run on the `e2e-sealed-run` commit, in a standalone PowerShell window, not the desktop app (Atlanta D10).
+- Node caching off. A new, empty checkpoint file. A new data folder `data/nashville/run/`.
+- Model versions returned by every model call are logged and reported.
+- **Spend cap:** a per-run cap stops the run cleanly. The amount is set in appendix G after Hunter's per-check price is seen.
+- **Lead errors:** a lead that fails goes to `needs_review` with a reason and is never excluded. It counts in N and cannot be a success.
+- **Vendor errors:** reported by class. The C2 Gemini rule (up to 15% vendor-side failures with a delivered Brave fallback) is reported against, not used as a reason to rerun.
+- **Infrastructure stop** (power, network, spend cap, billing): one resume from the checkpoint is allowed, only if no stage output was opened. It is logged with the reason.
+- No stage output is opened until the run is sealed (row counts, error count, hash written).
+
+## 11. Data handling
+
+- No owner or business names in tracked files or console output.
+- Nashville truth, frame, sample and run output live in gitignored `data/nashville/`. `git check-ignore` is confirmed before the first write.
+- **Google:** Place IDs only. No Google name, address, phone or review is stored. Latitude and longitude, if ever fetched, are deleted within 30 days.
+- **Overture:** keep the per-record source license field. Nothing from the frame is published.
+- **HubSpot (D9):** the sealed batch is synced to the free account, records labeled "Unverified, holdout", never used for outreach.
+
+## 12. Amendments
+
+- Written, dated and committed before the data they affect, as in the Atlanta protocol.
+- Nothing that touches Nashville scoring is amended after the `e2e-sealed-run` tag.
+- A dev gate is set in each stage appendix before that stage's first dev scoring run. Dev gates are never applied to the holdout as pass or fail; the holdout result is reported as measured.
+
+## 13. Sequence with stop points
+
+1. **Stop:** protocol and seeds committed, tag `e2e-protocol` (decisions accepted 2026-12-08). Appendix A is committed by amendment before any L2 label is entered; the D6 ZIP (or a switch to D6 (a)) before the `e2e-sealed-run` tag.
+2. Phases 1 to 7 on Charlotte, each stage appendix committed before its dev scoring run.
+3. **Stop:** every appendix, scorer and the source rule committed; `eval/e2e_frozen_check.py` passes; tag `e2e-sealed-run`.
+4. If D6 = (b), Marvin's blind census of the chosen ZIP, done before the pull and stored outside the repo.
+5. Nashville sourcing job runs once; the validator prints counts only.
+6. Draw 45 with seed 20261211; build the worksheet with source fields only.
+7. Marvin labels L1 to L4. **Stop:** worksheet hash in `FREEZE.txt`.
+8. Sealed run (section 10). **Stop:** seal written.
+9. Scorers run; the result is recorded counts-only in `eval/E2E_HOLDOUT_RESULT.md` and tagged `e2e-recorded`.
+10. README, Mermaid diagram, limits section; the title change to "GTM Engineer" after this point.
+
+## 14. Decisions (all accepted as recommended, 2026-12-08)
+
+| # | Decision | Recommendation (accepted) |
+|---|---|---|
+| D1 | Holdout frame: the frozen sourcing job's own output (Overture plus option C), sampled before intake and qualify | Yes. Then the compound number starts from real sourcing, and option C shops can enter the sample. |
+| D2 | Source query: Overture `taxonomy.primary` = barber or "barber" in the name; option C "barber shop" | Yes. On Charlotte it keeps 44 of the 45 confirmed matches and makes a 45 sample mostly barbershops. |
+| D3 | Area: box 35.96 to 36.41 N, -87.06 to -86.51 W, plus region TN | Yes. Corners checked against Census county extents 2026-12-08. |
+| D4 | Seeds 20261211 (Nashville) and 20261212 (Charlotte dev sample) | Yes. Any fixed number works; what matters is committing it before data exists. |
+| D5 | Sample size 45 | Yes. 60 tightens intervals by about 2 points for about 3 more labeling hours. |
+| D6 | Source recall on Nashville: (a) not measured, the limit stated; (b) blind census of one Nashville ZIP before the pull, recall measured on that ZIP | (b), about 2 hours, because Charlotte's 81.8% is against a Google-derived list. The ZIP is picked from a map, not from data, and committed by amendment before `e2e-sealed-run`; if the census cannot be done in time, that amendment switches to (a). |
+| D7 | Charlotte dev set: the 55 list for owner and contact, plus a new 45 sample from the Charlotte Overture frame for source, intake and qualify (L1 and L2 labels only, about 2.5 hours) | Yes. The 55 list has no negatives, so qualify cannot be tuned on it. |
+| D8 | New frozen check anchored at `stage-e-done` for the four Get Persons files and `e2e-protocol` for `src/intake.py` | Yes. |
+| D9 | Sync the sealed batch to HubSpot, labeled unverified, never used for outreach | Yes. Otherwise the second-sync duplicate check has nothing real to run on. |
+
+---
+
+## Appendix A. Fit definition (written by Marvin; committed by amendment before any L2 label is entered)
+
+Offer-free, three criteria: **storefront, independent, operating**. Each criterion needs a written rule and a reason code. The labeling pass and the qualify stage both use only what is written here.
+
+Rule on each edge case below. These are the cases that came up on Charlotte and Atlanta:
+
+- A barber renting a suite in a salon-suite building (Charlotte #13 type)
+- A shop inside another business (Charlotte #29, inside a big-box store)
+- A national franchise or chain location, and a local owner with 2 or 3 locations (Charlotte #42, #46, #49)
+- A single barber listed as the business, or "Name @ Shop" listings (the Atlanta '@' rule)
+- A hair salon that also cuts men's hair
+- Mobile-only or appointment-only from a home
+- Operating: what counts as evidence, and how old it can be (section 5 uses 12 months)
+- Two records at one address for what looks like one shop (Charlotte #17, #27, #41)
+
+## Appendices B to G (added by amendment, each before its dev scoring run)
+
+- **B. Source and intake (phase 2):** option C matching against Overture, the no-website lead record, address-level dedupe, venue-first address parsing, phone-only never confirms, the Overture street number not treated as truth, dev gate.
+- **C. Qualify (phase 3):** model use and rule checks, failed read returns `needs_review`, dev gate.
+- **D. Contact (phase 4):** source order, free checks, verifier mapping, owner vs shop tagging, dev gate.
+- **E. Score and route (phase 5):** the route rule and the expected-route rule.
+- **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
+- **G. Report and run (phase 7):** report fields, spend cap amount.
