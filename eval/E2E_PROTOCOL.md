@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. Two items are still open and are closed by dated amendment: Appendix A (fit definition, written by Marvin) before any L2 label is entered, Charlotte or Nashville; and the D6 census ZIP before the `e2e-sealed-run` tag.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered.
 
 ---
 
@@ -197,20 +197,44 @@ All proportions carry Wilson 95% intervals. "Not determined" and "unsure" truth 
 
 ---
 
-## Appendix A. Fit definition (written by Marvin; committed by amendment before any L2 label is entered)
+## Appendix A. Fit definition (written by Marvin; committed by amendment 2026-12-09, before any L2 label)
 
-Offer-free, three criteria: **storefront, independent, operating**. Each criterion needs a written rule and a reason code. The labeling pass and the qualify stage both use only what is written here.
+A lead is qualified only if it passes all four tests. It is not qualified
+if it clearly fails one. It is unsure when a test cannot be decided from
+public evidence. The system and the labeler never guess: no sufficient
+evidence means unsure, and the system routes it to needs_review.
 
-Rule on each edge case below. These are the cases that came up on Charlotte and Atlanta:
+Tests, checked in this order. The first failure is the reason code.
+1. Barbershop (NOT_BARBERSHOP): presents itself as a barbershop (barber in
+   its name, or its own site or listing says barber shop) and is not a hair
+   salon. A place that also offers women's styling or color is a salon.
+   Barber schools, supply stores and businesses named after a person called
+   Barber fail.
+2. Storefront (NO_STOREFRONT): a public shop with its own entrance or its
+   own space open to walk-in customers, either on the street or inside a
+   host business such as a big-box store. A room in a salon-suite building,
+   a home, or a vehicle is not a storefront.
+3. Independent (NOT_INDEPENDENT): a standalone barbershop that is not a
+   franchise or national chain location, and whose owner has 3 or fewer
+   locations. A single barber listed as the business, or a "Name @ Shop"
+   listing, is not a shop and does not count.
+4. Operating (NOT_OPERATING): open at the listed address now. Proof: a
+   Google review, a post on its own site, or a social post from the last 12
+   months. If its own site or socials show it moved, it is not operating at
+   the listed address.
 
-- A barber renting a suite in a salon-suite building (Charlotte #13 type)
-- A shop inside another business (Charlotte #29, inside a big-box store)
-- A national franchise or chain location, and a local owner with 2 or 3 locations (Charlotte #42, #46, #49)
-- A single barber listed as the business, or "Name @ Shop" listings (the Atlanta '@' rule)
-- A hair salon that also cuts men's hair
-- Mobile-only or appointment-only from a home
-- Operating: what counts as evidence, and how old it can be (section 5 uses 12 months)
-- Two records at one address for what looks like one shop (Charlotte #17, #27, #41)
+Edge cases:
+- Salon suite: not qualified, NO_STOREFRONT.
+- Inside a big-box store, as a separate business: qualified.
+- Franchise or national chain: not qualified, NOT_INDEPENDENT.
+- 4 or more locations under one owner: not qualified, NOT_INDEPENDENT.
+- Single barber or "@" listing: not qualified, NOT_INDEPENDENT.
+- Hair salon that also cuts men's hair: not qualified, NOT_BARBERSHOP.
+- Mobile-only or home-only: not qualified, NO_STOREFRONT.
+- Two records at one address for one shop: neither counts, DUPLICATE_ADDRESS.
+- "Barber" in the name but not a barbershop: not qualified, NOT_BARBERSHOP.
+
+Unsure: reason code UNSURE plus the test that could not be decided.
 
 ## Appendices B to G (added by amendment, each before its dev scoring run)
 
