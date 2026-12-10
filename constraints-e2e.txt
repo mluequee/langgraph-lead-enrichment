@@ -1,0 +1,11 @@
+# Versions the frozen Get Persons code runs on today (pip freeze, 2026-12-09). Used with -c when installing
+# requirements-e2e.txt: if the resolver needs to move any of these, the install stops (plan decision P6).
+langgraph==1.2.10
+langchain-core==1.5.3
+langchain-anthropic==1.5.4
+anthropic==0.121.0
+pydantic==2.13.4
+# Dev server: latest stable release. Without this pin langgraph-runtime-inmem (>=0.19.0.dev0) lets pip pick a pre-release.
+langgraph-api==0.19.3
+langgraph-api-core-bin==0.19.3
+langgraph-runtime-inmem==0.39.0

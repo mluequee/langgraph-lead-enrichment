@@ -1,0 +1,200 @@
+"""Shared state for the end-to-end lead graph (phase 1; plan section 7, protocol Appendix A).
+
+One `LeadState` per lead. Its `lead_key` is also the checkpoint thread_id. Every value is plain JSON (str, int, None,
+list, dict), so a checkpoint needs no pickle and no type allowlist.
+
+Every source field (name, address, phone, website, ...) is a `SourceField`: the value plus where it came from, when
+it was read and the text it was read from. A delivered value without that provenance cannot pass the protocol's
+field evidence check (section 6).
+
+`validate_qualify()` holds the Appendix A combinations. Qualify itself is a placeholder in phase 1.
+"""
+import operator
+from typing import Annotated, Literal, TypedDict, get_args
+
+# ---- source fields -----------------------------------------------------------------------------------------
+
+FieldSource = Literal["overture", "option_c_site", "google_place_id", "fixture"]
+
+
+class SourceField(TypedDict):
+    """A value plus its provenance."""
+    value: str | None
+    source: FieldSource | None
+    source_url: str | None
+    retrieved_at: str | None           # ISO date
+    source_text: str | None            # the text the value was read from
+
+
+SOURCE_FIELDS = ("business_name", "address", "city", "region", "postal_code", "phone", "website")
+
+
+def source_field(value=None, source=None, source_url=None, retrieved_at=None, source_text=None) -> SourceField:
+    """A SourceField; with no arguments, an empty one (every key None)."""
+    if source is not None and source not in get_args(FieldSource):
+        raise ValueError(f"unknown field source {source!r}")
+    return {"value": value, "source": source, "source_url": source_url, "retrieved_at": retrieved_at,
+            "source_text": source_text}
+
+
+# ---- qualify (Appendix A) ----------------------------------------------------------------------------------
+
+QualifyDecision = Literal["qualified", "not_qualified", "unsure"]
+QualifyReason = Literal["NOT_BARBERSHOP", "NO_STOREFRONT", "NOT_INDEPENDENT", "NOT_OPERATING",
+                        "DUPLICATE_ADDRESS", "UNSURE"]
+QualifyTest = Literal["barbershop", "storefront", "independent", "operating"]
+
+QUALIFY_DECISIONS = get_args(QualifyDecision)
+QUALIFY_REASONS = get_args(QualifyReason)
+QUALIFY_TESTS = get_args(QualifyTest)          # in Appendix A order: the first failed test is the reason code
+FAIL_CODES = tuple(r for r in QUALIFY_REASONS if r != "UNSURE")     # the five not_qualified codes
+
+
+class QualifyResult(TypedDict):
+    decision: QualifyDecision | None
+    reason_code: QualifyReason | None  # qualified -> None; not_qualified -> one of the 5 fail codes; unsure -> "UNSURE"
+    unsure_test: QualifyTest | None    # set only when reason_code == "UNSURE"
+    evidence: list[dict]               # {url, retrieved_at, source_text}
+
+
+def validate_qualify(result) -> None:
+    """Raise ValueError unless `result` is an allowed Appendix A combination:
+
+      qualified      reason None,               unsure_test None
+      not_qualified  one of the five fail codes, unsure_test None
+      unsure         reason "UNSURE",            unsure_test = the test that could not be decided
+      None           (not decided yet) reason None, unsure_test None
+
+    evidence must be a list of dicts."""
+    if not isinstance(result, dict):
+        raise ValueError("qualify result must be a dict")
+    missing = {"decision", "reason_code", "unsure_test", "evidence"} - set(result)
+    if missing:
+        raise ValueError(f"qualify result is missing {sorted(missing)}")
+    d, r, t, ev = result["decision"], result["reason_code"], result["unsure_test"], result["evidence"]
+    if not isinstance(ev, list) or not all(isinstance(e, dict) for e in ev):
+        raise ValueError("qualify evidence must be a list of dicts")
+    if d is None:
+        ok = r is None and t is None
+    elif d == "qualified":
+        ok = r is None and t is None
+    elif d == "not_qualified":
+        ok = r in FAIL_CODES and t is None
+    elif d == "unsure":
+        ok = r == "UNSURE" and t in QUALIFY_TESTS
+    else:
+        raise ValueError(f"unknown qualify decision {d!r}")
+    if not ok:
+        raise ValueError(f"not an Appendix A combination: decision={d!r} reason_code={r!r} unsure_test={t!r}")
+
+
+# ---- owner -------------------------------------------------------------------------------------------------
+
+class OwnerOutput(TypedDict):
+    """Filled by the owner wrapper (src/owner_node.py) from the Get Persons final state."""
+    first: str | None
+    last: str | None
+    goes_by: str | None
+    title: str | None
+    confidence: str | None             # delivered_confidence (or confidence) when a name is delivered; None on a blank
+    evidence_url: str | None
+    evidence_domain: str | None
+    evidence_source: str | None
+    evidence_url_kind: str | None
+    other_evidence_urls: str | None
+    source_tier: str | None
+    source_text: str | None
+    retrieved_at: str | None
+    gp_status: str | None
+    gp_error_detail: str | None
+    reconcile_case: str | None
+    review_candidates: list | None
+    gemini_status: str | None
+    socials: dict
+    cost: dict                         # LeadCost flattened to numbers
+
+
+# ---- the lead ----------------------------------------------------------------------------------------------
+
+STAGES = ("intake", "qualify", "owner", "contact", "score_route", "crm_sync")     # graph order
+
+StageStatus = Literal["pending", "placeholder", "ok", "skipped", "error", "timeout"]
+STAGE_STATUSES = get_args(StageStatus)
+
+LeadSource = Literal["overture", "option_c", "fixture"]
+LeadStatus = Literal["running", "ok", "needs_review", "error"]
+
+# Routes named so far. The fourth is named in Appendix E (phase 5); until then `route` is a plain str.
+ROUTES = ("email_ready", "phone_or_visit", "needs_review")
+
+LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:")}
+
+
+def merge_dicts(left: dict | None, right: dict | None) -> dict:
+    """Reducer: a node's dict update is merged into the stored dict (right wins per key)."""
+    out = dict(left or {})
+    out.update(right or {})
+    return out
+
+
+class LeadState(TypedDict):
+    lead_key: str                      # "ovt:<overture id>" | "gpl:<place id>"; also the thread_id
+    source: LeadSource
+    business_name: SourceField
+    address: SourceField
+    city: SourceField
+    region: SourceField
+    postal_code: SourceField
+    phone: SourceField
+    website: SourceField
+    socials: dict[str, SourceField]
+    place_id: str | None
+    overture_id: str | None
+    overture_release: str | None
+    source_license: str | None
+    intake: dict | None                # {decision: keep|skip, reason}
+    qualify: QualifyResult | None
+    owner: OwnerOutput | None
+    contact: dict | None               # phase 4
+    route: str | None
+    reason_codes: Annotated[list[str], operator.add]
+    stage_status: Annotated[dict[str, StageStatus], merge_dicts]
+    errors: Annotated[list[dict], operator.add]     # {node, kind, type, message[:300]}; never printed
+    status: LeadStatus
+    run_id: str | None
+    code_commit: str | None
+
+
+def check_lead_key(lead_key, source) -> None:
+    """Raise ValueError unless lead_key is '<prefix><id>' with the prefix that matches the source."""
+    if source not in LEAD_KEY_PREFIXES:
+        raise ValueError(f"unknown lead source {source!r}")
+    if not isinstance(lead_key, str) or not any(
+            lead_key.startswith(p) and len(lead_key) > len(p) for p in LEAD_KEY_PREFIXES[source]):
+        raise ValueError(f"lead_key must start with {' or '.join(LEAD_KEY_PREFIXES[source])} "
+                         f"followed by an id for source {source!r}")
+
+
+def initial_state(lead_key, source, fields=None, socials=None, place_id=None, overture_id=None,
+                  overture_release=None, source_license=None, run_id=None, code_commit=None) -> LeadState:
+    """A new lead before any stage has run.
+
+    fields: {name: SourceField} for any of SOURCE_FIELDS; the rest start empty.
+    socials: {platform: SourceField}."""
+    check_lead_key(lead_key, source)
+    fields = dict(fields or {})
+    unknown = set(fields) - set(SOURCE_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown source fields {sorted(unknown)}")
+    state = {"lead_key": lead_key, "source": source}
+    for name in SOURCE_FIELDS:
+        state[name] = {**source_field(), **fields.get(name, {})}
+    state.update({
+        "socials": {k: {**source_field(), **v} for k, v in (socials or {}).items()},
+        "place_id": place_id, "overture_id": overture_id, "overture_release": overture_release,
+        "source_license": source_license,
+        "intake": None, "qualify": None, "owner": None, "contact": None, "route": None,
+        "reason_codes": [], "stage_status": {s: "pending" for s in STAGES}, "errors": [],
+        "status": "running", "run_id": run_id, "code_commit": code_commit,
+    })
+    return state

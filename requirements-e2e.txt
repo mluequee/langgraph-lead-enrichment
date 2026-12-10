@@ -1,0 +1,6 @@
+# End-to-end lead graph (phase 1): checkpointer and local dev server.
+# Install only together with the constraints file, which keeps the Get Persons libraries where they are:
+#   venv\Scripts\python -m pip install -r requirements-e2e.txt -c constraints-e2e.txt
+# Exact pins from the dry-run report of 2026-12-09 (plan decision P6).
+langgraph-checkpoint-sqlite==3.1.3
+langgraph-cli[inmem]==0.5.0

@@ -76,3 +76,6 @@ poetry.lock
 
 # Phase 7 comparison outputs
 phase7_accuracy_comparison_*.csv
+
+# LangGraph dev server state (langgraph dev writes .langgraph_api/core.sqlite in the folder it runs from)
+.langgraph_api/

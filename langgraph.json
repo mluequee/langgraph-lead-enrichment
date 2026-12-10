@@ -1,0 +1,10 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "lead_graph": "./src/lead_graph.py:studio_graph"
+  },
+  "env": {
+    "LANGSMITH_TRACING": "false",
+    "E2E_OWNER_MODE": "stub"
+  }
+}
