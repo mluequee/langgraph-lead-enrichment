@@ -136,7 +136,7 @@ def seed_data_from_csv(csv_path, db_path: str = None):
     """Load leads from CSV file (business_name, website, address, phone, place_id).
 
     Dedupes on place_id (business_name is not unique in the source sheet -
-    e.g. "Modern Man" and "The Cut Barbershop" each appear twice).
+    e.g. "Sekuxt Man" and "The Men Barbershop" each appear twice).
     """
     conn = sqlite3.connect(db_path or DB_PATH)
     cursor = conn.cursor()

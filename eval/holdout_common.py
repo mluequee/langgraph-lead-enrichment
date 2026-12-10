@@ -47,7 +47,7 @@ _SEPARATORS = (" - ", " – ", " — ", " | ", " @ ", " (", ", ")
 
 def chain_stem(name):
     """The brand part of a business name: everything before a location suffix.
-    "Roosters Men's Grooming Center - Ballantyne" -> "roosters mens grooming center"."""
+    "Xeeyzuxy Men's Grooming Center - Ballantyne" -> "xeeyzuxy mens grooming center"."""
     text = name or ""
     cut = len(text)
     for sep in _SEPARATORS:

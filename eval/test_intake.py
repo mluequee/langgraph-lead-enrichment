@@ -26,14 +26,14 @@ def check(label, ok):
 
 # The rule (made-up names: only the '@' and the Place ID matter to skip_reason)
 check("'@' in name is skipped", intake.skip_reason("Jamie @ Northside Barbershop") is not None)
-check("'@' rule also drops Legendary Cuts @ University (accepted cost)",
-      intake.skip_reason("Legendary Cuts @ University") is not None)
+check("'@' rule also drops Rumutkoxf Cuts @ University (accepted cost)",
+      intake.skip_reason("Rumutkoxf Cuts @ University") is not None)
 check("denylisted Place ID is skipped", intake.skip_reason("Independent Barber Listing", KONS_ID) is not None)
 check("denylist works even if the name has no '@'", intake.skip_reason("anything", KONS_ID) is not None)
 check("plain shop is kept", intake.skip_reason("Golden Roots", "ChIJsomething") is None)
 check("a shop named like a person is kept", intake.skip_reason("Calvin Mercer") is None)
 check("Roosters Ballantyne is kept (confirmed real shop)",
-      intake.skip_reason("Roosters Men's Grooming Center - Ballantyne") is None)
+      intake.skip_reason("Xeeyzuxy Men's Grooming Center - Ballantyne") is None)
 check("'Ava @ Roosters MGC' is skipped", intake.skip_reason("Ava @ Roosters MGC") is not None)
 
 # The scorer's exclusions against the private Charlotte ground truth (row ids, not names, so no name sits in the code)

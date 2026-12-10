@@ -60,7 +60,7 @@ def qual(rows):
 
 
 ROWS = qual([
-    ["Fade Factory Barbershop", "https://fadefactory.example", "110 Peachtree St NE, Atlanta, GA 30303, USA", "(404) 555-0111", pid(1), "g1"],
+    ["Fade Lojzexf Barbershop", "https://fadelojzexf.example", "110 Peachtree St NE, Atlanta, GA 30303, USA", "(404) 555-0111", pid(1), "g1"],
     ["Gentlemen's Cuts", "https://booksy.com/en-us/x", "220 Ponce de Leon Ave, Atlanta, GA 30308, USA", "(404) 555-0112", pid(2), "g2"],
     ["Decatur Barber Lounge", "", "330 Church St, Decatur, GA 30030, USA", "(404) 555-0113", pid(3), "g3"],
     ["John Smith", "", "440 Main St, Marietta, GA 30060, USA", "(770) 555-0114", pid(4), "g4"],
@@ -69,7 +69,7 @@ ROWS = qual([
     ["Twin B Barbershop", "", "660 Elm St, Atlanta, GA 30310, USA", "(404) 555-0116", pid(7), "g7"],
     ["Roosters Men's Grooming Center - Midtown", "https://roosters.example/midtown", "770 Spring St, Atlanta, GA 30308, USA", "(404) 555-0117", pid(8), "g8"],
     ["Sarah @ Zephyr", "", "880 Pine St, Atlanta, GA 30309, USA", "(404) 555-0118", pid(9), "g9"],       # '@' rule
-    ["Fade Factory Barbershop", "", "990 Lake Rd, Roswell, GA 30075, USA", "(678) 555-0119", pid(10), "g10"],   # same name, other place
+    ["Fade Lojzexf Barbershop", "", "990 Lake Rd, Roswell, GA 30075, USA", "(678) 555-0119", pid(10), "g10"],   # same name, other place
     ["No Id Barbers", "", "30 Oak St, Atlanta, GA 30303, USA", "(404) 555-0120", "", "g11"],                  # missing Place ID
     ["Fade Factory Duplicate", "", "110 Peachtree St NE, Atlanta, GA 30303, USA", "(404) 555-0111", pid(1), "g12"],  # duplicate Place ID
     ["Nashville Cuts", "", "12 Broad St, Nashville, TN 37201, USA", "(615) 555-0121", pid(13), "g13"],        # other state
@@ -149,7 +149,7 @@ random.Random(1).shuffle(shuffled)
 check("draw_sample does not depend on the order the IDs arrive in", hc.draw_sample(shuffled, 45) == expected)
 check("draw_sample takes everyone when n is at least the population size", sorted(hc.draw_sample(ids[:30], 45)) == sorted(ids[:30]))
 check("order_key and draw_key are different orderings", hc.order_key(1, "a") != hc.draw_key(1, "a"))
-check("chain_stem strips a location suffix", hc.chain_stem("Roosters Men's Grooming Center - Ballantyne") == hc.chain_stem("Roosters Men's Grooming Center - Midtown"))
+check("chain_stem strips a location suffix", hc.chain_stem("Xeeyzuxy Men's Grooming Center - Ballantyne") == hc.chain_stem("Xeeyzuxy Men's Grooming Center - Midtown"))
 
 # ---- the main run, no sample ----------------------------------------------------------------------------
 raw_main = os.path.join(BASE, "main_raw.csv")

@@ -446,13 +446,18 @@ check("14: an unknown kind value is UNKNOWN", code == 2 and "kind must be owner 
 
 # 10. src/ untouched; only the expected files differ from main (checked on the build branches only) -------------------------
 BASE = {"eval/name_scan.py", "eval/test_name_scan.py"}
+FROZEN_SRC = {"src/graph.py", "src/reconcile.py", "src/gemini_path.py", "src/evidence.py", "src/intake.py"}
+SCRUBBED = {"eval/holdout_common.py", "eval/test_gemini.py", "eval/test_holdout_intake.py", "eval/test_intake.py",
+            "eval/test_relevance.py", "src/setup_database.py"}          # real shop names replaced by invented ones on name-scan-triage
 EXPECTED_BY_BRANCH = {"name-scan-hook": BASE | {"eval/install_pre_push_hook.py", "eval/name_scan_allow.txt"},
-                      "name-scan-triage": BASE}
+                      "name-scan-triage": BASE | SCRUBBED | {"eval/name_scan_allow.txt"}}
 branch = subprocess.run(["git", "-C", ROOT, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
 if branch in EXPECTED_BY_BRANCH:
     changed = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "main"], capture_output=True, text=True).stdout.split()
     untracked = subprocess.run(["git", "-C", ROOT, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.split()
-    check("10: nothing under src/ changed against main", not [p for p in changed + untracked if p.startswith("src/")])
+    check("10: no frozen src file changed against main", not (FROZEN_SRC & set(changed + untracked)))
+    check("10: nothing under src/ changed against main except files this branch is expected to change",
+          not [p for p in changed + untracked if p.startswith("src/") and p not in EXPECTED_BY_BRANCH[branch]])
     check("10: only the expected files differ from main", set(changed + untracked) <= EXPECTED_BY_BRANCH[branch])
 else:
     print(f"SKIP 10: build-branch check (on '{branch}', not a name-scan build branch)")

@@ -20,11 +20,11 @@ def check(label, ok):
         failures.append(label)
 
 
-LEAD = {"business_name": "Wilmar Barber Shop", "address": "123 Main St, Concord, NC 28025, USA",
+LEAD = {"business_name": "Carsox Barber Shop", "address": "123 Main St, Concord, NC 28025, USA",
         "city": "Concord", "state": "NC", "phone": "(704) 555-0100", "website": "https://secret-site.example"}
 p = rg.build_prompt(LEAD)
 check("prompt carries name, address, city, state, phone",
-      all(x in p for x in ("Wilmar Barber Shop", "123 Main St", "Concord, NC", "(704) 555-0100")))
+      all(x in p for x in ("Carsox Barber Shop", "123 Main St", "Concord, NC", "(704) 555-0100")))
 check("prompt does not send the website", "secret-site.example" not in p)
 
 TEXT = ('Dale Kent is the owner of Wil-Mar Barber Shop, per LinkedIn.\n'
@@ -34,7 +34,7 @@ TEXT = ('Dale Kent is the owner of Wil-Mar Barber Shop, per LinkedIn.\n'
 RESP = {"candidates": [{
     "content": {"parts": [{"text": TEXT}]},
     "groundingMetadata": {
-        "webSearchQueries": ["Wilmar Barber Shop Concord NC owner"],
+        "webSearchQueries": ["Carsox Barber Shop Concord NC owner"],
         "groundingChunks": [{"web": {"uri": "https://vertexaisearch.example/r/1", "title": "linkedin.com"}},
                             {"web": {"uri": "https://vertexaisearch.example/r/2", "title": "yelp.com"}}],
         "groundingSupports": [{"segment": {"startIndex": 0, "endIndex": 56, "text": "Dale Kent is the owner of Wil-Mar Barber Shop, per LinkedIn."},
