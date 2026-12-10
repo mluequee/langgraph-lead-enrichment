@@ -49,6 +49,22 @@ Modes
                       Annotated tag messages are scanned too. The tree scan runs once per push. Merge commits show no diff
                       of their own: their parents' commits are scanned individually and the tree scan covers the result.
 
+Output (compact by default): first line "name_scan verdict: X", one SOURCE line per config entry (names loaded, column names
+and counts only; an entry that loaded 0 gets a ZERO line saying by structure why), every tier 1 hit individually, tier 2 and
+tier 3 as one line per file with counts, and a last summary line that also carries the verdict.
+
+  --verbose   list every tier 2 and tier 3 finding (path:line) instead of one line per file.
+  --triage    tier 1 lines also say, without any text: src=<config path> field=<column or json path> kind=owner|business
+              tokens=<tokens in the longest matched name> generic=<how many are in the script's generic-word list>
+              in_origin=yes|no|n/a (the exact line, whitespace-normalised, exists at that path on origin/main)
+              matched=<distinct loaded names found on the line>; then a summary by (kind, in_origin, all_generic).
+  --history   tier 1 only, over the added lines and messages of every commit reachable from origin/main (no tree scan):
+              one HIST line per hit (commit, path:line, src, field, kind) and counts by kind.
+
+Field kind comes from an optional "kind": "owner"|"business" on the field ({"columns": ..., "kind": ...} for csv/sqlite,
+{"path": ..., "kind": ...} for json). Without it the kind is owner when the column name or json path contains "owner" or
+"decision", else business.
+
 Other options: --repo DIR (default: the repo this script lives in), --config FILE (default data/e2e/name_sources.json).
 """
 import argparse
@@ -105,6 +121,14 @@ def safe_print(s):
 
 # --------------------------------------------------------------------------- name sources
 
+KINDS = ("owner", "business")
+
+
+def default_kind(parts):
+    """Field kind when the config gives none: owner if a column / path / key contains owner or decision, else business."""
+    return "owner" if any(re.search(r"owner|decision", p, re.I) for p in parts) else "business"
+
+
 def _field_cols(field):
     return [field] if isinstance(field, str) else list(field)
 
@@ -112,6 +136,22 @@ def _field_cols(field):
 def _join(parts):
     parts = [p.strip() for p in parts if isinstance(p, str) and p.strip()]
     return " ".join(parts)
+
+
+def _col_field(field, label):
+    """A csv/sqlite field -> (columns, kind, description). Forms: "col", ["a", "b"] (joined into one name),
+    {"columns": "col" or [..], "kind": "owner" or "business"}."""
+    kind = None
+    if isinstance(field, dict):
+        kind, field = field.get("kind"), field.get("columns")
+        if field is None:
+            raise ScanUnknown(f"source {label}: a field object needs 'columns'")
+    cols = _field_cols(field)
+    if not cols or not all(isinstance(c, str) for c in cols):
+        raise ScanUnknown(f"source {label}: field columns must be text")
+    if kind is not None and kind not in KINDS:
+        raise ScanUnknown(f"source {label}: field kind must be owner or business")
+    return cols, kind or default_kind(cols), "+".join(cols)
 
 
 def _csv_files(full, label):
@@ -124,20 +164,22 @@ def _csv_files(full, label):
 
 
 def _load_csv(entry, full, label):
+    """-> [(raw value, kind, field description)], one per row and field (empty values included, so they can be counted)."""
     csv.field_size_limit(10_000_000)
     out = []
+    fields = [_col_field(f, label) for f in entry["fields"]]
     for f in _csv_files(full, label):
         try:
             with open(f, encoding="utf-8-sig", newline="") as fh:
                 rd = csv.DictReader(fh)
                 header = rd.fieldnames or []
-                for field in entry["fields"]:
-                    for col in _field_cols(field):
+                for cols, _kind, _desc in fields:
+                    for col in cols:
                         if col not in header:
                             raise ScanUnknown(f"source {label}: column '{col}' not found in {os.path.basename(f)}")
                 for row in rd:
-                    for field in entry["fields"]:
-                        out.append(_join([row.get(c) for c in _field_cols(field)]))
+                    for cols, kind, desc in fields:
+                        out.append((_join([row.get(c) for c in cols]), kind, desc))
         except ScanUnknown:
             raise
         except (OSError, csv.Error, UnicodeError) as e:
@@ -158,16 +200,17 @@ def _load_sqlite(entry, full, label):
             cols = [r[1] for r in con.execute(f'pragma table_info("{table}")')]
             if not cols:
                 raise ScanUnknown(f"source {label}: table '{table}' not found")
-            for field in entry["fields"]:
-                for col in _field_cols(field):
+            fields = [_col_field(f, label) for f in entry["fields"]]
+            for fcols, _kind, _desc in fields:
+                for col in fcols:
                     if col not in cols:
                         raise ScanUnknown(f"source {label}: column '{col}' not found in table '{table}'")
             out = []
-            for field in entry["fields"]:
-                names = _field_cols(field)
+            for names, kind, desc in fields:
                 sel = ", ".join('"' + c.replace('"', '""') + '"' for c in names)
                 for row in con.execute(f'select {sel} from "{table}"'):
-                    out.append(_join(list(row)) if len(names) > 1 else (row[0] if isinstance(row[0], str) else ""))
+                    raw = _join(list(row)) if len(names) > 1 else (row[0] if isinstance(row[0], str) else "")
+                    out.append((raw, kind, desc))
             return out
         finally:
             con.close()
@@ -230,8 +273,11 @@ def _json_field_values(data, field, label):
                 if not present[k]:
                     raise ScanUnknown(f"source {label}: field '{path}': join key '{k}' not found")
     else:
-        out = [it for it in items if isinstance(it, str)]
-    return out
+        out = [it if isinstance(it, str) else "" for it in items]
+    kind = spec.get("kind")
+    if kind is not None and kind not in KINDS:
+        raise ScanUnknown(f"source {label}: field '{path}': kind must be owner or business")
+    return [(raw, kind or default_kind([path] + list(joins or [])), path) for raw in out]
 
 
 def _load_json(entry, full, label):
@@ -275,34 +321,59 @@ def read_config(path):
 
 class Names:
     def __init__(self):
-        self.usable = {}            # normalised full name -> True
-        self.per_source = {}        # config path -> count of usable names it contributed (distinct within the source)
+        self.usable = {}            # normalised full name -> {(config path, kind, field description)}; never printed
+        self.entries = []           # one stats dict per config entry (counts and column names only)
         self.short = set()          # normalised values of fewer than 2 tokens (never printed)
         self.stoplisted = set()     # normalised values made only of stoplist words (never printed)
 
 
-def load_names(sources, root):
-    names = Names()
+def _entry_stats(i, entry):
+    return {"index": i + 1, "path": entry["path"], "kind": entry["kind"], "loaded": 0, "values": 0, "empty": 0,
+            "short": 0, "stoplist": 0, "fields": {}, "done": False}
+
+
+def zero_reason(st):
+    """Why an entry loaded no names, by structure only. A wrong column name never gets here: it stops the scan (UNKNOWN)."""
+    if st["values"] == 0:
+        return "the columns exist but no rows were read (file, table or list holds no data)"
+    if st["empty"] == st["values"]:
+        return f"the columns exist but all {st['values']} values are empty (no data in them)"
+    return (f"{st['values'] - st['empty']} values present but none usable "
+            f"({st['short']} fewer than 2 tokens, {st['stoplist']} city words only)")
+
+
+def load_names(sources, root, names=None):
+    """Fill `names` (so partial stats survive an UNKNOWN) from the config entries; returns it."""
+    names = names if names is not None else Names()
     for i, entry in enumerate(sources):
         label = entry["path"]
+        st = _entry_stats(i, entry)
+        names.entries.append(st)
         full = label if os.path.isabs(label) else os.path.join(root, label)
         if not os.path.exists(full):
             raise ScanUnknown(f"source missing: {label}")
-        mine = set()
-        for raw in _LOADERS[entry["kind"]](entry, full, label):
+        mine, short, stop = set(), set(), set()
+        for raw, kind, desc in _LOADERS[entry["kind"]](entry, full, label):
+            f = st["fields"].setdefault((desc, kind), {"loaded": set(), "values": 0})
+            st["values"] += 1
+            f["values"] += 1
             n = norm_name(raw) if isinstance(raw, str) else ""
             if not n:
+                st["empty"] += 1
                 continue
             words = re.findall(r"\w+", n)
             if len(n.split(" ")) < 2 or not words:
+                short.add(n)
                 names.short.add(n)
             elif all(w in STOPLIST for w in words):
+                stop.add(n)
                 names.stoplisted.add(n)
             else:
                 mine.add(n)
-        names.per_source[label] = names.per_source.get(label, 0) + len(mine)
-        for n in mine:
-            names.usable[n] = True
+                f["loaded"].add(n)
+                names.usable.setdefault(n, set()).add((label, kind, desc))
+        st["loaded"], st["short"], st["stoplist"] = len(mine), len(short), len(stop)
+        st["done"] = True
     if not names.usable:
         raise ScanUnknown("zero usable names loaded in total")
     return names
@@ -321,17 +392,18 @@ class Matcher:
                 pat = r"(?<!\w)" + pat
             if re.match(r"\w", n[-1]):
                 pat = pat + r"(?!\w)"
-            self.index.setdefault(key, []).append(re.compile(pat))
+            self.index.setdefault(key, []).append((n, re.compile(pat)))
 
-    def search(self, text):
+    def matches(self, text):
+        """Every distinct loaded name found in the text (normalised form; used in memory, never printed)."""
         n = norm_name(text)
-        if not n:
-            return False
-        for w in set(re.findall(r"\w+", n)):
-            for rx in self.index.get(w, ()):
-                if rx.search(n):
-                    return True
-        return False
+        found = []
+        if n:
+            for w in set(re.findall(r"\w+", n)):
+                for name, rx in self.index.get(w, ()):
+                    if name not in found and rx.search(n):
+                        found.append(name)
+        return found
 
 
 # --------------------------------------------------------------------------- tiers 2 and 3
@@ -404,9 +476,11 @@ def tier3_kinds(text):
 # --------------------------------------------------------------------------- scanning
 
 class Scanner:
-    def __init__(self, matcher, allow):
-        self.matcher, self.allow = matcher, allow
-        self.findings = []          # (tier, path, lineno, where, kind)
+    def __init__(self, matcher, allow, tier1_only=False):
+        self.matcher, self.allow, self.tier1_only = matcher, allow, tier1_only
+        # (tier, path, lineno, where, kind, info). info is None except for tier 1: (matched names, normalised line text),
+        # held in memory for --triage and never printed.
+        self.findings = []
         self.counts = {1: 0, 2: 0, 3: 0}
         self.allowed = self.files = self.files_skipped = self.commits = 0
 
@@ -414,19 +488,21 @@ class Scanner:
         if not text.strip():
             return
         hits = []
-        if self.matcher.search(text):
-            hits.append((1, ""))
-        if tier2(text):
-            hits.append((2, ""))
-        hits.extend((3, k) for k in tier3_kinds(text))
+        matched = self.matcher.matches(text)
+        if matched:
+            hits.append((1, "", (tuple(matched), norm_line(text))))
+        if not self.tier1_only:
+            if tier2(text):
+                hits.append((2, "", None))
+            hits.extend((3, k, None) for k in tier3_kinds(text))
         if not hits:
             return
         if self.allow and line_hash(path, text) in self.allow:
             self.allowed += 1
             return
-        for tier, kind in hits:
+        for tier, kind, info in hits:
             self.counts[tier] += 1
-            self.findings.append((tier, path, lineno, where, kind))
+            self.findings.append((tier, path, lineno, where, kind, info))
 
     def text(self, path, text, where=""):
         for i, ln in enumerate(text.split("\n"), 1):
@@ -590,6 +666,26 @@ def run_pre_push(root, sc, stdin_text):
         scan_commits(root, revargs, sc, seen)
 
 
+def git_try(root, *args):
+    """stdout of a git command, or None if it fails (for 'does this path exist on origin/main')."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    try:
+        p = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", *args], capture_output=True, env=env)
+    except OSError:
+        raise ScanUnknown("git could not be run")
+    return p.stdout if p.returncode == 0 else None
+
+
+ORIGIN_MAIN = "refs/remotes/origin/main"
+
+
+def run_history(root, sc):
+    """Tier 1 over the added lines (and messages) of every commit reachable from origin/main."""
+    if not git_ok(root, "rev-parse", "--verify", "--quiet", ORIGIN_MAIN + "^{commit}"):
+        raise ScanUnknown("origin/main not found (needed for --history)")
+    scan_commits(root, [ORIGIN_MAIN], sc, set())
+
+
 # --------------------------------------------------------------------------- allowlist
 
 def read_allow(path):
@@ -617,37 +713,169 @@ def add_allow(path, file_path, line):
     return len(existing)
 
 
-# --------------------------------------------------------------------------- main
+# --------------------------------------------------------------------------- triage
+
+# Words too common to identify anyone or any shop on their own. Used only by --triage to say how generic a matched name is.
+GENERIC = frozenset("""
+the and of a an in on at to for by with &
+barber barbers barbershop barbershops shop shops cut cuts cutz kut kuts kutz fade fades hair haircut haircuts salon salons
+studio studios lounge parlor parlour grooming groomer groomers style styles stylist stylists cuttery clippers clipper
+blade blades razor razors trim trims trimz
+king kings queen queens elite premium classic classics royal crown prime supreme legend legends legendary original
+master masters fresh sharp clean smooth finest fine best top first new one
+mens men man gents gentlemen gentleman ladies unisex kids family
+co company inc llc corp group services service spot place house room club lab labs express
+charlotte atlanta nashville nc ga tn sc north south east west downtown uptown city
+""".split())
+
+
+def generic_counts(name):
+    """(tokens in the name, how many of them are in the generic-word list or carry no letters at all)."""
+    toks = name.split(" ")
+    g = 0
+    for t in toks:
+        core = re.sub(r"\W", "", t.replace("'", ""))
+        if not core or core in GENERIC:
+            g += 1
+    return len(toks), g
+
+
+class OriginLines:
+    """Does this exact line (whitespace-normalised) exist at this path on origin/main?  yes / no / n/a (never prints a line)."""
+
+    def __init__(self, root):
+        self.root = root
+        self.ok = git_ok(root, "rev-parse", "--verify", "--quiet", ORIGIN_MAIN + "^{commit}")
+        self.cache = {}
+
+    def has(self, path, line):
+        if not self.ok or path.startswith(("COMMIT_MSG@", "TAG_MSG@")):
+            return "n/a"
+        if path not in self.cache:
+            data = git_try(self.root, "show", f"{ORIGIN_MAIN}:{path}")
+            self.cache[path] = None if data is None else {norm_line(x) for x in data.decode("utf-8", "replace").split("\n")}
+        lines = self.cache[path]
+        return "yes" if lines is not None and line in lines else "no"
+
+
+def triage_facts(info, names, path, origin):
+    """What a tier 1 hit is, without saying what it matched: source, field, kind, token counts, in-origin, how many matched."""
+    matched, line = info
+    primary = sorted(matched, key=lambda n: (-len(n.split(" ")), n))[0]     # the longest matched name
+    origins = names.usable[primary]
+    tokens, generic = generic_counts(primary)
+    return {"src": "+".join(sorted({o[0] for o in origins})), "field": "+".join(sorted({o[2] for o in origins})),
+            "kind": "+".join(sorted({o[1] for o in origins})), "tokens": tokens, "generic": generic,
+            "all_generic": "yes" if generic == tokens else "no",
+            "in_origin": origin.has(path, line) if origin else "n/a", "matched": len(matched)}
+
+
+def triage_text(f):
+    return (f"src={f['src']} field={f['field']} kind={f['kind']} tokens={f['tokens']} generic={f['generic']} "
+            f"in_origin={f['in_origin']} matched={f['matched']}")
+
+
+def commit_of(path, where):
+    m = re.match(r"commit ([0-9a-f]+)", where) or re.match(r"COMMIT_MSG@([0-9a-f]+)", path)
+    return m.group(1) if m else "-"
+
+
+# --------------------------------------------------------------------------- output
 
 def summary(names, sc, verdict):
-    per = ", ".join(f"{k}: {v}" for k, v in names.per_source.items()) if names else "none"
-    short = len(names.short) if names else 0
-    stop = len(names.stoplisted) if names else 0
-    return (f"name_scan: names loaded {{{per}}}; short names skipped {short}; stoplist names skipped {stop}; "
+    zero = sum(1 for e in names.entries if e["done"] and e["loaded"] == 0)
+    return (f"name_scan: names loaded {len(names.usable)} from {len(names.entries)} entries ({zero} zero); "
+            f"short names skipped {len(names.short)}; stoplist names skipped {len(names.stoplisted)}; "
             f"files scanned {sc.files} (binary/large skipped {sc.files_skipped}); commits scanned {sc.commits}; "
             f"tier1 {sc.counts[1]} tier2 {sc.counts[2]} tier3 {sc.counts[3]} (allowlisted {sc.allowed}); verdict {verdict}")
 
 
-def report(sc):
-    listed = {2: 0, 3: 0}
-    for tier, path, lineno, where, kind in sc.findings:
-        if tier in listed:
-            listed[tier] += 1
-            if listed[tier] > PRINT_CAP:
-                continue
-        safe_print(f"TIER{tier} {path}:{lineno}" + (f" [{where}]" if where else "") + (f" ({kind})" if kind else ""))
-    for t in (2, 3):
-        if listed[t] > PRINT_CAP:
-            safe_print(f"... {listed[t] - PRINT_CAP} more tier {t} findings not listed")
+def source_lines(names):
+    """One line per config entry: names loaded, with column names and counts only. An entry that loaded 0 is flagged."""
+    out = []
+    for st in names.entries:
+        if not st["done"]:
+            out.append(f"SOURCE {st['index']} {st['kind']} {st['path']}: not loaded (the scan stopped here)")
+            continue
+        fields = ", ".join(f"{desc} [{kind}] {len(f['loaded'])}" for (desc, kind), f in st["fields"].items())
+        out.append(f"SOURCE {st['index']} {st['kind']} {st['path']}: loaded {st['loaded']} "
+                   f"(values {st['values']}, empty {st['empty']}, short {st['short']}, stoplist {st['stoplist']}); fields: {fields}")
+        if st["loaded"] == 0:
+            out.append(f"ZERO source {st['index']} {st['path']}: loaded 0 names; {zero_reason(st)}. "
+                       f"(A wrong column name would have stopped the scan as UNKNOWN instead.)")
+    return out
+
+
+def finding_lines(sc, names, root, triage, history, verbose):
+    out = []
+    origin = OriginLines(root) if triage and not history and sc.counts[1] else None
+    groups, hits, commits = {}, {}, {}
+    for tier, path, lineno, where, kind, info in sc.findings:
+        if tier != 1:
+            continue
+        facts = triage_facts(info, names, path, origin) if (triage or history) else None
+        if history:
+            out.append(f"HIST commit={commit_of(path, where)} {path}:{lineno} "
+                       + triage_text(facts).replace(" in_origin=n/a", ""))
+            hits[facts["kind"]] = hits.get(facts["kind"], 0) + 1
+            commits.setdefault(facts["kind"], set()).add(commit_of(path, where))
+        else:
+            out.append(f"TIER1 {path}:{lineno}" + (f" [{where}]" if where else "") + (" " + triage_text(facts) if facts else ""))
+            if facts:
+                key = (facts["kind"], facts["in_origin"], facts["all_generic"])
+                groups[key] = groups.get(key, 0) + 1
+    if history:
+        for k in sorted(hits):
+            out.append(f"HISTORY SUMMARY kind={k}: {hits[k]} hits in {len(commits[k])} commits")
+        if not hits:
+            out.append("HISTORY SUMMARY: no tier 1 hits")
+    elif triage and groups:
+        out.append("TRIAGE SUMMARY by (kind, in_origin, all_generic):")
+        for (k, o, g), n in sorted(groups.items()):
+            out.append(f"  kind={k} in_origin={o} all_generic={g}: {n}")
+    # tiers 2 and 3: reported only, never block
+    if verbose:
+        listed = {2: 0, 3: 0}
+        for tier, path, lineno, where, kind, info in sc.findings:
+            if tier in listed:
+                listed[tier] += 1
+                if listed[tier] <= PRINT_CAP:
+                    out.append(f"TIER{tier} {path}:{lineno}" + (f" [{where}]" if where else "") + (f" ({kind})" if kind else ""))
+        for t in (2, 3):
+            if listed[t] > PRINT_CAP:
+                out.append(f"... {listed[t] - PRINT_CAP} more tier {t} findings not listed")
+    else:
+        per = {2: {}, 3: {}}
+        for tier, path, lineno, where, kind, info in sc.findings:
+            if tier in per:
+                d = per[tier].setdefault(path, {"n": 0, "kinds": {}})
+                d["n"] += 1
+                if kind:
+                    d["kinds"][kind] = d["kinds"].get(kind, 0) + 1
+        for t in (2, 3):
+            for i, (path, d) in enumerate(per[t].items()):
+                if i >= PRINT_CAP:
+                    out.append(f"... {len(per[t]) - PRINT_CAP} more files with tier {t} findings not listed")
+                    break
+                kinds = " (" + ", ".join(f"{k} {n}" for k, n in sorted(d["kinds"].items())) + ")" if d["kinds"] else ""
+                out.append(f"TIER{t} {path}: {d['n']} hits{kinds}")
+    return out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Scan for owner and business names before a push (never prints matched text).")
     ap.add_argument("--pre-push", nargs=2, metavar=("REMOTE", "URL"), help="pre-push hook mode: reads git's ref lines on stdin")
     ap.add_argument("--allow", nargs=2, metavar=("PATH", "LINE"), help="append the allowlist hash of this path and line")
+    ap.add_argument("--triage", action="store_true",
+                    help="for each tier 1 hit also print source, field kind, token counts, in-origin and matched count (no text)")
+    ap.add_argument("--history", action="store_true",
+                    help="tier 1 over every commit reachable from origin/main (added lines and messages), counts by kind")
+    ap.add_argument("--verbose", action="store_true", help="list every tier 2 and tier 3 finding instead of one line per file")
     ap.add_argument("--repo", default=ROOT, help="repo to scan (default: the repo this script is in)")
     ap.add_argument("--config", default=None, help="name sources file (default: <repo>/data/e2e/name_sources.json)")
     args = ap.parse_args(argv)
+    if args.history and args.pre_push:
+        ap.error("--history cannot be combined with --pre-push")
     root = os.path.abspath(args.repo)
     allow_path = os.path.join(root, ALLOW_REL)
 
@@ -656,25 +884,33 @@ def main(argv=None):
         print(f"allowlist: hash added or already present ({total} entries)")
         return EXIT_PASS
 
-    sc = Scanner(None, set())
-    names = None
+    sc, names, unknown = Scanner(None, set()), Names(), None
     try:
-        names = load_names(read_config(args.config or os.path.join(root, CONFIG_REL)), root)
-        sc = Scanner(Matcher(names.usable), read_allow(allow_path))
-        scan_index(root, sc)
-        if args.pre_push:
-            run_pre_push(root, sc, sys.stdin.read())
+        load_names(read_config(args.config or os.path.join(root, CONFIG_REL)), root, names)
+        sc = Scanner(Matcher(names.usable), read_allow(allow_path), tier1_only=args.history)
+        if args.history:
+            run_history(root, sc)
         else:
-            run_manual(root, sc)
+            scan_index(root, sc)
+            if args.pre_push:
+                run_pre_push(root, sc, sys.stdin.read())
+            else:
+                run_manual(root, sc)
     except ScanUnknown as e:
-        report(sc)
-        safe_print(f"UNKNOWN: {e}")
-        safe_print(summary(names, sc, "STOP" if sc.counts[1] else "UNKNOWN"))
-        return EXIT_STOP if sc.counts[1] else EXIT_UNKNOWN
-    report(sc)
-    verdict = "STOP" if sc.counts[1] else "PASS"
+        unknown = str(e)
+    verdict = "STOP" if sc.counts[1] else ("UNKNOWN" if unknown else "PASS")
+    safe_print(f"name_scan verdict: {verdict}")
+    for ln in source_lines(names):
+        safe_print(ln)
+    if sc.findings:
+        for ln in finding_lines(sc, names, root, args.triage, args.history, args.verbose):
+            safe_print(ln)
+    elif args.history and not unknown:
+        safe_print("HISTORY SUMMARY: no tier 1 hits")
+    if unknown:
+        safe_print(f"UNKNOWN: {unknown}")
     safe_print(summary(names, sc, verdict))
-    return EXIT_STOP if sc.counts[1] else EXIT_PASS
+    return EXIT_STOP if sc.counts[1] else (EXIT_UNKNOWN if unknown else EXIT_PASS)
 
 
 if __name__ == "__main__":

@@ -96,7 +96,8 @@ def make_repo(name, rows=((BIZ, "", ""), ("Bizzle Shop", OWNER.split()[0], OWNER
                  ("commit.gpgsign", "false"), ("tag.gpgsign", "false")):
         git(repo, "config", k, v)
     write(os.path.join(repo, "names.csv"), "business_name,first,last\n" + "".join(f"{b},{f},{l}\n" for b, f, l in rows))
-    write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": ["business_name", ["first", "last"]]}])
+    write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": [
+        {"columns": "business_name", "kind": "business"}, {"columns": ["first", "last"], "kind": "owner"}]}])
     return repo
 
 
@@ -202,11 +203,16 @@ write(os.path.join(repo, "t.txt"), "\n".join([
     "",
 ]))
 git(repo, "add", "t.txt")
-code, out = scan(repo)
+code, compact = scan(repo)
+check("5: compact default: verdict first and last, tier 2 and 3 as one line per file with counts",
+      code == 0 and compact.splitlines()[0] == "name_scan verdict: PASS" and "verdict PASS" in compact.splitlines()[-1]
+      and "TIER2 t.txt: 1 hits" in compact and "TIER3 t.txt: 3 hits (address 1, email 1, phone 1)" in compact
+      and re.search(r"t\.txt:\d", compact) is None)
+code, out = scan(repo, "--verbose")
 c = counts(out)
 check("5: tier 2 and tier 3 plants are reported and do not block (exit 0, verdict PASS)", code == 0 and "verdict PASS" in out)
-check("5: tier 2 on line 1", re.search(r"TIER2 t\.txt:1(\s|$)", out) is not None)
-check("5: tier 3 phone, address, email on lines 2, 3, 4",
+check("5: --verbose: tier 2 on line 1", re.search(r"TIER2 t\.txt:1(\s|$)", out) is not None)
+check("5: --verbose: tier 3 phone, address, email on lines 2, 3, 4",
       all(re.search(p, out) for p in (r"TIER3 t\.txt:2 .*\(phone\)", r"TIER3 t\.txt:3 .*\(address\)", r"TIER3 t\.txt:4 .*\(email\)")))
 check("5: noreply, example domains, Place IDs, no-keyword and far-away lines are not flagged",
       all(re.search(rf"t\.txt:{n}(\s|$)", out) is None for n in (5, 6, 7, 8)) and c == (0, 1, 3))
@@ -286,7 +292,9 @@ git(repo, "add", "p.txt")
 code, out = scan(repo)
 check("sources: json path/join/aliases, sqlite (both tables) and a csv folder all load and match (7 lines)",
       code == 1 and counts(out)[0] == 7 and all(re.search(rf"TIER1 p\.txt:{i}(\s|$)", out) for i in range(1, 8)) and leaks(out) == [])
-check("sources: per-source counts are printed", "d.json: 3" in out and "dir: 2" in out and "l.db: 2" in out)   # l.db has two entries, one name each
+check("sources: one SOURCE line per config entry with its count of names loaded",
+      all(s in out for s in ("SOURCE 1 json d.json: loaded 3", "SOURCE 2 sqlite l.db: loaded 1", "SOURCE 3 sqlite l.db: loaded 1",
+                             "SOURCE 4 csv dir: loaded 2")) and "ZERO" not in out)
 
 # 8. Pre-push stdin: new branch, new tag, deletion, existing branch, unknown remote sha ------------------------------------
 repo, bare, base = remote_fixture("t8")
@@ -341,16 +349,113 @@ remote_heads = git(repo, "ls-remote", "--heads", "origin")
 check("9: with the venv python missing (this temp repo has none) the hook blocks the push, never skips",
       code != 0 and "pushme" not in remote_heads)
 
-# 10. src/ untouched; only the listed files differ from main (checked on the build branch only) ------------------------------
-EXPECTED = {"eval/name_scan.py", "eval/test_name_scan.py", "eval/install_pre_push_hook.py", "eval/name_scan_allow.txt"}
+# 11. --triage: facts about each tier 1 hit, never the text --------------------------------------------------------------------
+GENERIC_BIZ = "The Barber Shop"            # every token is in the generic-word list
+repo, bare, base = remote_fixture("t11")
+write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": [
+    {"columns": "business_name", "kind": "business"}, {"columns": ["first", "last"], "kind": "owner"}]}])
+write(os.path.join(repo, "names.csv"), "business_name,first,last\n" + f"{BIZ},,\n{GENERIC_BIZ},,\nBizzle Shop,{OWNER.split()[0]},{OWNER.split()[1]}\n")
+commit_file(repo, "old.txt", f"line one\nour shop {BIZ} here\n", "old")      # this line goes to origin/main
+git(repo, "push", "-q", "origin", "main")
+write(os.path.join(repo, "new.txt"), f"owner {OWNER}\nvisit {GENERIC_BIZ}\n")
+write(os.path.join(repo, "new2.txt"), f"{BIZ} meets {GENERIC_BIZ}\n")
+git(repo, "add", "new.txt", "new2.txt")
+code, out = scan(repo, "--triage")
+check("11: triage: a business name already on origin/main",
+      code == 1 and re.search(r"TIER1 old\.txt:2 src=names\.csv field=business_name kind=business tokens=2 generic=0 in_origin=yes matched=1", out) is not None)
+check("11: triage: an owner name that is new",
+      re.search(r"TIER1 new\.txt:1 src=names\.csv field=first\+last kind=owner tokens=2 generic=0 in_origin=no matched=1", out) is not None)
+check("11: triage: an all-generic name (3 tokens, 3 generic)",
+      re.search(r"TIER1 new\.txt:2 .* kind=business tokens=3 generic=3 in_origin=no matched=1", out) is not None)
+check("11: triage: two names on one line -> matched=2", re.search(r"TIER1 new2\.txt:1 .* matched=2", out) is not None)
+check("11: triage summary by (kind, in_origin, all_generic)",
+      all(s in out for s in ("kind=business in_origin=yes all_generic=no: 1", "kind=owner in_origin=no all_generic=no: 1",
+                             "kind=business in_origin=no all_generic=yes: 2")))     # new.txt:2 and new2.txt:1 (longest match = the generic name)
+check("11: triage prints no name and no generic word from a matched name", leaks(out) == [] and "barber" not in out.lower())
+code, plain = scan(repo)
+check("11: without --triage the tier 1 lines carry no triage fields", "kind=" not in plain and "tokens=" not in plain)
+
+# 12. --history: every commit reachable from origin/main ----------------------------------------------------------------------
+repo, bare, base = remote_fixture("t12")
+c1 = commit_file(repo, "leak.txt", f"the shop {BIZ}\n", "add")
+git(repo, "rm", "-q", "leak.txt")
+git(repo, "commit", "-q", "-m", "remove")
+commit_file(repo, "m.txt", "clean\n", f"thanks to {OWNER}")
+git(repo, "push", "-q", "origin", "main")
+code, out = scan(repo, "--history")
+check("12: history finds a name added then removed in a commit already on origin/main (exit 1, short commit id, path, line)",
+      code == 1 and f"HIST commit={c1[:7]} leak.txt:1 src=names.csv field=business_name kind=business tokens=2 generic=0" in out)
+check("12: history finds a name in a commit message", re.search(r"HIST commit=[0-9a-f]{7} COMMIT_MSG@[0-9a-f]{7}:1 .* kind=owner ", out) is not None)
+check("12: history counts by kind",
+      "HISTORY SUMMARY kind=business: 1 hits in 1 commits" in out and "HISTORY SUMMARY kind=owner: 1 hits in 1 commits" in out)
+check("12: history prints no name, runs no tree scan, reports no tier 2 or 3",
+      leaks(out) == [] and "files scanned 0" in out and "tier2 0 tier3 0" in out)
+repo, bare, base = remote_fixture("t12b")
+code, out = scan(repo, "--history")
+check("12: history on a clean origin/main passes", code == 0 and "no tier 1 hits" in out and out.splitlines()[0] == "name_scan verdict: PASS")
+repo = make_repo("t12c")
+commit_file(repo, "x.txt", "x\n", "x")
+code, out = scan(repo, "--history")
+check("12: history with no origin/main -> exit 2 (fail closed)", code == 2 and "origin/main not found" in out)
+code, _ = scan(repo, "--history", "--pre-push", "origin", "url", stdin="")
+check("12: --history with --pre-push is refused (exit 2)", code == 2)
+
+# 13. compact output, verdict first and last, tier 1 individually ---------------------------------------------------------------
+repo = make_repo("t13")
+write(os.path.join(repo, "a.txt"), f"x\nsee {OWNER}\nsee {BIZ}\ncall 704-555-0142\n")
+git(repo, "add", "a.txt")
+code, out = scan(repo)
+lines = out.splitlines()
+check("13: verdict is the first and the last line", code == 1 and lines[0] == "name_scan verdict: STOP" and lines[-1].endswith("verdict STOP"))
+check("13: tier 1 hits are listed individually; tier 3 is one line for the file",
+      "TIER1 a.txt:2" in out and "TIER1 a.txt:3" in out and "TIER3 a.txt: 1 hits (phone 1)" in out and "TIER3 a.txt:4" not in out)
+code, out = scan(os.path.join(TMP, "not_a_repo_dir_that_exists"))
+check("13: UNKNOWN also starts with the verdict line", out.splitlines()[0] == "name_scan verdict: UNKNOWN" and out.splitlines()[-1].endswith("verdict UNKNOWN"))
+
+# 14. per-entry counts, zero entries, default kinds --------------------------------------------------------------------------
+repo = make_repo("t14")
+write(os.path.join(repo, "empty.csv"), "business_name,first,last\n,,\n,,\n,,\n")
+write(os.path.join(repo, "short.csv"), "business_name\nQuorbl\nWhizzle\n")
+write(os.path.join(repo, "kinds.csv"), f"business_name,owner_full,decision_maker_name,brave_first_name\n{BIZ_JSON},{OWNER},{OWNER_DB},{BIZ_DB}\n")
+write_config(repo, [
+    {"path": "names.csv", "kind": "csv", "fields": ["business_name"]},
+    {"path": "empty.csv", "kind": "csv", "fields": ["business_name", ["first", "last"]]},
+    {"path": "short.csv", "kind": "csv", "fields": ["business_name"]},
+    {"path": "kinds.csv", "kind": "csv", "fields": ["business_name", "owner_full", "decision_maker_name", "brave_first_name"]}])
+write(os.path.join(repo, "p.txt"), "plain\n")
+git(repo, "add", "p.txt")
+code, out = scan(repo)
+check("14: every entry gets a SOURCE line with its count of names loaded",
+      all(s in out for s in ("SOURCE 1 csv names.csv: loaded 2", "SOURCE 2 csv empty.csv: loaded 0", "SOURCE 3 csv short.csv: loaded 0",
+                             "SOURCE 4 csv kinds.csv: loaded 4")))
+check("14: an entry that loaded 0 is flagged, and the reason is structural (all values empty / none usable)",
+      "ZERO source 2 empty.csv" in out and "all 6 values are empty" in out
+      and "ZERO source 3 short.csv" in out and "2 fewer than 2 tokens" in out and "(2 zero)" in out and code == 0)
+check("14: default kinds: owner/decision in the column name -> owner, anything else -> business",
+      "business_name [business] 1" in out and "owner_full [owner] 1" in out and "decision_maker_name [owner] 1" in out
+      and "brave_first_name [business] 1" in out)
+check("14: the zero line says a wrong column name would have been UNKNOWN, and prints no value", "wrong column name" in out and leaks(out) == [])
+write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": ["business_name"]},
+                    {"path": "empty.csv", "kind": "csv", "fields": ["not_a_column"]}])
+code, out = scan(repo)
+check("14: a wrong column name is UNKNOWN (exit 2), the failing entry shows as not loaded",
+      code == 2 and "SOURCE 1 csv names.csv: loaded 2" in out and "SOURCE 2 csv empty.csv: not loaded" in out and "column 'not_a_column' not found" in out)
+write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": [{"columns": "business_name", "kind": "robot"}]}])
+code, out = scan(repo)
+check("14: an unknown kind value is UNKNOWN", code == 2 and "kind must be owner or business" in out)
+
+# 10. src/ untouched; only the expected files differ from main (checked on the build branches only) -------------------------
+BASE = {"eval/name_scan.py", "eval/test_name_scan.py"}
+EXPECTED_BY_BRANCH = {"name-scan-hook": BASE | {"eval/install_pre_push_hook.py", "eval/name_scan_allow.txt"},
+                      "name-scan-triage": BASE}
 branch = subprocess.run(["git", "-C", ROOT, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
-if branch == "name-scan-hook":
+if branch in EXPECTED_BY_BRANCH:
     changed = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "main"], capture_output=True, text=True).stdout.split()
     untracked = subprocess.run(["git", "-C", ROOT, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.split()
     check("10: nothing under src/ changed against main", not [p for p in changed + untracked if p.startswith("src/")])
-    check("10: only the four listed files differ from main", set(changed + untracked) <= EXPECTED)
+    check("10: only the expected files differ from main", set(changed + untracked) <= EXPECTED_BY_BRANCH[branch])
 else:
-    print(f"SKIP 10: build-branch check (on '{branch}', not 'name-scan-hook')")
+    print(f"SKIP 10: build-branch check (on '{branch}', not a name-scan build branch)")
 
 shutil.rmtree(TMP, onerror=_rm)
 print()
