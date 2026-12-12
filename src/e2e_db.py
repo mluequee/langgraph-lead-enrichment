@@ -16,8 +16,14 @@ Idempotency (plan section 5, rulings of 2026-12-11):
   timestamps, so a second pass on a later date (or a later release with the same content) is `unchanged`.
 - address_group lives in the leads column only, never in attrs_json, so it is outside content_sha256; lead_to_state
   adds it to source_attrs and state_to_rows takes it back out.
-- domain_frame_count (B8 input) is never stored: lead_to_state computes it from the latest overture run's frame and
-  adds it to source_attrs; state_to_rows drops it. So it is outside content_sha256 too.
+- domain_frame_count (B8 input) is never stored: lead_to_state computes it from the area's frame and adds it to
+  source_attrs; state_to_rows drops it. So it is outside content_sha256 too.
+
+The area's frame (ruling of 2026-12-12, part 4B): the latest overture run's frame_members plus the frame_members of
+EVERY option_c run of the area (an option C run's members are the gpl: leads that run wrote; a run that writes none has
+none), so it only grows with option C runs. union_frame_keys() is the one definition; B6 dedupe
+(recompute_address_groups), domain_frame_count and e2e_run's default keys all use it. With no option_c run it is the
+latest overture run's frame, exactly as before.
 
 Departures from the plan text (reported with Part 3): column types are added where the plan gives none; the leads
 CHECK is wrapped in coalesce(..., 0) and lead_key is NOT NULL, because SQLite lets a CHECK that evaluates to NULL
@@ -40,6 +46,8 @@ FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
 RUN_KINDS = ("overture", "option_c")
 SOCIAL_PREFIX = "social:"
+OPTION_C_PREFIX = "gpl:"
+OC_MATCH_VALUES = ("matched", "ambiguous", "none")
 # source_attrs keys that lead_to_state adds and that are never stored in attrs_json (so never in content_sha256).
 STATE_ONLY_ATTRS = ("address_group", "domain_frame_count")
 
@@ -284,6 +292,15 @@ def rows_from_converter(conv):
                    conv["source_license"], conv["source_attrs"], conv["fields"], conv["socials"])
 
 
+def rows_from_option_c(place_id, fields, socials=None, attrs=None):
+    """An option C lead (lead_key 'gpl:<place id>', source 'option_c', place_id set, no release, no license) from
+    SourceFields read off the shop's own site -> {'lead', 'fields'}. The Place ID goes in leads.place_id only."""
+    if not isinstance(place_id, str) or not place_id:
+        raise ValueError("an option C lead needs a Place ID")
+    return _rowset(OPTION_C_PREFIX + place_id, "option_c", None, place_id, None, None, attrs or {}, fields,
+                   socials or {})
+
+
 # ------------------------------------------------------------------------------------------------- upserts
 
 _LEAD_UPDATE_COLS = ("area", "overture_release", "source_license", "attrs_json", "phone_e164", "root_domain",
@@ -366,6 +383,36 @@ def set_address_groups(conn, lead_keys, group_of):
     """leads.address_group = the B6 group id, or NULL, for each of lead_keys."""
     conn.executemany("UPDATE leads SET address_group = ? WHERE lead_key = ?",
                      [(group_of.get(k), k) for k in lead_keys])
+
+
+def add_option_c_link(conn, place_id, lead_key, how, run_id):
+    """Store a matched find's Place ID against an Overture lead (B2). how: the rule letters met, e.g. ('a', 'c')
+    -> 'a,c'. The triggers refuse a Place ID that is already a lead's own."""
+    conn.execute("INSERT INTO option_c_links(place_id, lead_key, how, run_id) VALUES (?, ?, ?, ?)",
+                 (place_id, lead_key, ",".join(how), run_id))
+
+
+def set_oc_match(conn, lead_key, status):
+    """leads.oc_match: 'matched' on an Overture lead that took a Place ID; 'ambiguous' or 'none' on a gpl: lead."""
+    if status not in OC_MATCH_VALUES:
+        raise ValueError("oc_match must be matched, ambiguous or none")
+    conn.execute("UPDATE leads SET oc_match = ? WHERE lead_key = ?", (status, lead_key))
+
+
+def insert_meta(conn, key, value):
+    """A new schema_meta row (a repeated key raises sqlite3.IntegrityError)."""
+    conn.execute("INSERT INTO schema_meta(key, value) VALUES (?, ?)", (key, value))
+
+
+def known_place_ids(conn):
+    """Every Place ID already stored: leads.place_id and option_c_links.place_id."""
+    return {r[0] for r in conn.execute("SELECT place_id FROM leads WHERE place_id IS NOT NULL "
+                                       "UNION SELECT place_id FROM option_c_links")}
+
+
+def held_lead_keys(conn):
+    """Lead keys that already hold a Place ID through option_c_links (B2: each Overture lead takes at most one)."""
+    return {r[0] for r in conn.execute("SELECT lead_key FROM option_c_links")}
 
 
 # ------------------------------------------------------------------------------------------ rows <-> state
@@ -473,21 +520,72 @@ def latest_overture_run_id(conn, area):
     return rs[-1]["run_id"] if rs else None
 
 
+_UNION_FRAME_SQL = ("SELECT lead_key FROM frame_members WHERE run_id = ? "
+                    "UNION SELECT f.lead_key FROM frame_members f JOIN source_runs r ON r.run_id = f.run_id "
+                    "WHERE r.kind = 'option_c' AND r.area = ?")
+
+
+def option_c_run_ids(conn, area):
+    """run_ids of the area's option_c source runs, oldest first."""
+    return [r["run_id"] for r in runs(conn, area=area, kind="option_c")]
+
+
+def union_frame_keys(conn, area, overture_run_id=None):
+    """The area's frame as sorted distinct lead keys: the overture run's frame_members (the latest overture run of the
+    area unless overture_run_id is given) plus the frame_members of every option_c run of the area (ruling of
+    2026-12-12). With no option_c run this is the overture run's frame; with neither run it is empty."""
+    ovt = overture_run_id if overture_run_id is not None else latest_overture_run_id(conn, area)
+    return sorted({r[0] for r in conn.execute(_UNION_FRAME_SQL, (ovt, area))})
+
+
+def field_rows(conn, lead_key):
+    """A lead's stored lead_fields rows (dicts), ordered by field."""
+    return [dict(r) for r in conn.execute(
+        f"SELECT {', '.join(_FIELD_COLS)} FROM lead_fields WHERE lead_key = ? ORDER BY field", (lead_key,))]
+
+
+def match_records(conn, lead_keys):
+    """source_match.make_record() for each stored lead (match_record over its stored field rows), in key order."""
+    return [match_record(k, field_rows(conn, k)) for k in lead_keys]
+
+
+def overture_match_records(conn, area):
+    """Match records of the area's Overture leads in the latest overture run's frame (what an option C find is
+    compared with under B2). Empty when the area has no overture run."""
+    run_id = latest_overture_run_id(conn, area)
+    if run_id is None:
+        return []
+    keys = [r[0] for r in conn.execute(
+        "SELECT l.lead_key FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
+        "WHERE f.run_id = ? AND l.area = ? AND l.source = 'overture' ORDER BY l.lead_key", (run_id, area))]
+    return match_records(conn, keys)
+
+
+def recompute_address_groups(conn, area, overture_run_id=None):
+    """B6 over the area's whole frame (union_frame_keys): source_match.dedupe on the stored records, then
+    leads.address_group set for every frame lead (the group id, or NULL). The one B6 write path, used by the Overture
+    load and by option C runs. Call inside transaction(). Returns {'keys', 'dedupe'}."""
+    keys = union_frame_keys(conn, area, overture_run_id)
+    dd = source_match.dedupe(match_records(conn, keys))
+    set_address_groups(conn, keys, dd["group_of"])
+    return {"keys": keys, "dedupe": dd}
+
+
 def domain_frame_count(conn, lead_key):
-    """B8 input: how many leads of the lead's area in the latest overture run's frame (frame_members) carry the
-    lead's key domain. All of the lead's key domains are counted and the maximum is returned. Shared platforms are
-    not key domains; a lead with no key domain, or an area with no overture run, gives 0. The count uses
-    source_match.domain_record_counts (the same counting as frame_shared_domains); the threshold is intake's."""
+    """B8 input: how many leads of the lead's area in the area's frame (union_frame_keys: the latest overture run's
+    frame plus every option_c run's members) carry the lead's key domain. All of the lead's key domains are counted
+    and the maximum is returned. Shared platforms are not key domains; a lead with no key domain, or an area with an
+    empty frame, gives 0. The count uses source_match.domain_record_counts (the same counting as
+    frame_shared_domains); the threshold is intake's."""
     row = conn.execute("SELECT area, root_domain FROM leads WHERE lead_key = ?", (lead_key,)).fetchone()
     if row is None:
         raise KeyError("lead not found")
     keys = {d for d in (source_match.key_domain(x) for x in json.loads(row["root_domain"] or "[]")) if d}
-    run_id = latest_overture_run_id(conn, row["area"]) if keys else None
-    if run_id is None:
+    if not keys:
         return 0
-    records = [{"domains": json.loads(r[0] or "[]")} for r in conn.execute(
-        "SELECT l.root_domain FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
-        "WHERE f.run_id = ? AND l.area = ?", (run_id, row["area"]))]
+    frame = set(union_frame_keys(conn, row["area"]))
+    records = [{"domains": json.loads(rd or "[]")} for k, rd in conn.execute(
+        "SELECT lead_key, root_domain FROM leads WHERE area = ?", (row["area"],)) if k in frame]
     counts = source_match.domain_record_counts(records)
     return max(counts.get(d, 0) for d in keys)
 

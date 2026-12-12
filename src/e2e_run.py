@@ -4,8 +4,10 @@ graph_results. Counts only on the console.
     venv\\Scripts\\python src\\e2e_run.py --area charlotte_dev [--keys-file <path>] [--graph-run-id <id>] [--owner stub]
 
 --area          required; a registered area (source_areas.AREAS) only.
---keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's latest overture run's
-                frame (frame_members). A key that is not a lead of the area, or a repeated key, is an error.
+--keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's frame
+                (e2e_db.union_frame_keys: the latest overture run's frame_members plus the gpl: leads of every
+                option_c run; with no option_c run, the overture frame as before). A key that is not a lead of the
+                area, or a repeated key, is an error.
 --graph-run-id  default graph-<UTC yyyymmddThhmmssZ>-<8 hex>. Letters, digits, '.', '_' and '-' only.
 --owner         stub (default, $0) or live. live refuses to start unless --i-accept-cost is also given; it is the
                 real Get Persons (Brave and Anthropic spend). Gemini is never touched here.
@@ -62,6 +64,14 @@ def read_keys_file(path):
     """The lead keys of a keys file, in file order (blank lines and surrounding spaces ignored)."""
     with open(path, encoding="utf-8") as fh:
         return [line.strip() for line in fh if line.strip()]
+
+
+def default_keys(conn, area_name):
+    """The keys run when no keys file is given: the area's whole frame (e2e_db.union_frame_keys: the latest overture
+    run's frame plus the gpl: leads of every option_c run), sorted. None when the area has no overture run."""
+    if e2e_db.latest_overture_run_id(conn, area_name) is None:
+        return None
+    return e2e_db.union_frame_keys(conn, area_name)
 
 
 def area_lead_keys(conn, area_name):
@@ -145,11 +155,10 @@ def main(argv=None, data_dir=None, owner_runner=None):
                 return stop(f"{missing} lead key(s) in the keys file are not leads of area {area.name}. "
                             "Nothing was written.")
         else:
-            run_id = e2e_db.latest_overture_run_id(conn, area.name)
-            if run_id is None:
+            keys = default_keys(conn, area.name)
+            if keys is None:
                 return stop(f"area {area.name} has no overture source run; run the sourcing job load first. "
                             "Nothing was written.")
-            keys = e2e_db.frame_keys(conn, run_id)
         if not keys:
             return stop("no leads to run. Nothing was written.")
 

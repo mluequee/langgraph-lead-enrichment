@@ -7,7 +7,8 @@
 pull   the only network step (anonymous read of the public Overture bucket, $0). Refuses without --allow-network.
 load   offline: reads the frame parquet through source_overture.offline_connection(), converts every row with
        source_overture.row_to_lead, and in ONE transaction writes leads and lead_fields (idempotent upserts), the
-       frame members, the B6 address groups (source_match.dedupe over the whole frame) and one source_runs row.
+       frame members, the B6 address groups (e2e_db.recompute_address_groups: source_match.dedupe over the area's
+       whole frame, which also holds the gpl: leads of every option_c run) and one source_runs row.
        Then writes the review files (lead_keys only) and runs the field evidence check.
 run    pull, then load.
 
@@ -34,7 +35,6 @@ import uuid
 import e2e_db
 import paths
 import source_areas
-import source_match
 import source_overture
 
 EXIT_OK = 0
@@ -172,9 +172,9 @@ def load(area, release, frame=None, data_dir=None, retrieved_at=None, run_id=Non
                 up = e2e_db.upsert_leads(conn, rowsets, area.name, run_id, started)
                 keys = up["keys"]
                 e2e_db.add_frame_members(conn, run_id, keys)
-                dd = source_match.dedupe([e2e_db.match_record(rs["lead"]["lead_key"], rs["fields"])
-                                          for rs in up["written"]])
-                e2e_db.set_address_groups(conn, keys, dd["group_of"])
+                # B6 over the area's whole frame: this run's leads plus every option_c run's gpl: leads (the same
+                # as this run's leads when the area has no option_c run).
+                dd = e2e_db.recompute_address_groups(conn, area.name, run_id)["dedupe"]
                 n_empty = sum(1 for rs in up["written"] if rs["lead"]["source_license"] == EMPTY_LICENSE)
                 if n_empty == len(keys):           # every lead (also when there are none): roll back, STOP
                     raise LoadStop(len(keys))

@@ -437,15 +437,49 @@ check("after the failure: the failed id still has 0 rows", not rows_for("graph-t
 check("write_graph_result on its own still uses its own transaction (default)",
       __import__("inspect").signature(e2e_db.write_graph_result).parameters["own_transaction"].default is True)
 
+# ================================================================================== 3c. Overture plus gpl: leads
+import source_option_c as oc  # noqa: E402
+
+N_OC = "Tavendrique Barbershop"          # invented (git grep -c: 0 tracked files)
+NAMES += [N_OC, "Tavendrique"]
+OC_SITE, OC_DEAD = "https://www.tavendriquecuts.com/", "https://www.tavendriqueold.com/"
+OC_PAGE = ('<html><head><script type="application/ld+json">' + json.dumps(
+    {"@type": "BarberShop", "name": N_OC, "telephone": "+17045550631",
+     "address": {"@type": "PostalAddress", "streetAddress": "400 Juniper Ln", "addressLocality": "Charlotte",
+                 "addressRegion": "NC", "postalCode": "28299"}}) + "</script></head><body></body></html>")
+OC_HITS = [{"place_id": "fakepid-er01", "website": OC_SITE}, {"place_id": "fakepid-er02", "website": OC_DEAD}]
+GPL_KEYS = ["gpl:fakepid-er01", "gpl:fakepid-er02"]
+_occ, _t, exc = captured(lambda: oc.run_option_c(conn, AREA, oc.FakeDiscovery(OC_HITS),
+                                                 oc.FakeFetcher({OC_SITE: {"final_url": OC_SITE, "text": OC_PAGE}}),
+                                                 run_id="oc-test-1", today=RETRIEVED))
+check("option C: two gpl: leads written (one read from its site, one unreadable with its Place ID only)",
+      exc is None and _occ["leads_written"] == 2 and _occ["site_unreadable"] == 1
+      and e2e_db.union_frame_keys(conn, AREA) == sorted(KEYS + GPL_KEYS))
+check("option C: e2e_run's default keys are the union (13 Overture leads + 2 gpl: leads)",
+      e2e_run.default_keys(conn, AREA) == sorted(KEYS + GPL_KEYS))
+stub_oc = CountingStub()
+rc, out, exc = run(["--area", AREA, "--graph-run-id", "graph-test-union"], D, stub_oc)
+gu = rows_for("graph-test-union")
+check("union run: exit 0, graph_results for all 15 leads (Overture and gpl:)",
+      exc is None and rc == 0 and sorted(gu) == sorted(KEYS + GPL_KEYS) and "graph_results rows written 15" in out)
+check("union run: both gpl: leads kept by intake (the one with no business name too) and run through the owner stub",
+      all(json.loads(gu[k]["intake_json"]) == {"decision": "keep", "reasons": []} for k in GPL_KEYS)
+      and stub_oc.calls == {k: 1 for k in sorted(KEEP) + GPL_KEYS})
+check("union run: the Overture leads' stored decisions are unchanged by the gpl: leads",
+      all(json.loads(gu[k]["intake_json"])["reasons"] == WANT_REASONS[k] for k in KEYS))
+check("union run: counts line (15 leads, keep 5, skip 10)", "leads 15   intake keep 5   skip 10   no decision 0" in out)
+
 # ================================================================================== 4. output: counts only
 _all = "\n".join(ALL_OUT).lower()
-check("output: every call above was captured (13 e2e_run calls, the argparse refusal and the load)",
-      len(RUN_OUT) == 13 and len(ALL_OUT) == 15)
+check("output: every call above was captured (14 e2e_run calls, the argparse refusal, the load, the option C run)",
+      len(RUN_OUT) == 14 and len(ALL_OUT) == 17)
 check("output: the planted name never appears in captured stdout or stderr",
       PLANTED.lower() not in _all and "brascovine" not in _all)
 check("output: no invented fixture name appears in any captured output", not any(n.lower() in _all for n in NAMES))
 _run_all = "\n".join(RUN_OUT)
-check("output: e2e_run never printed a lead key", "ovt:er-" not in _run_all and "er-k1" not in _run_all)
+check("output: e2e_run never printed a lead key", "ovt:er-" not in _run_all and "er-k1" not in _run_all
+      and "gpl:" not in _run_all)
+check("output: no Place ID of a gpl: lead in any captured output", "fakepid" not in "\n".join(ALL_OUT))
 check("output: e2e_run never printed the denylisted Place ID", DENY not in "\n".join(ALL_OUT))
 
 # ---- cleanup ----------------------------------------------------------------------------------------------

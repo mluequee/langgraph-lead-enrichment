@@ -557,6 +557,113 @@ check(f"domain count: a second load is unchanged {len(DOM)}, updated 0, inserted
 check("domain count: a missing lead raises KeyError", isinstance(raises(lambda: db.domain_frame_count(dm, "ovt:nope"),
                                                                         KeyError), KeyError))
 
+
+# ================================================================================== 8c. the area frame (union)
+def _old_domain_count(conn, lead_key):
+    """domain_frame_count as it was before part 4B (latest overture frame only): the Charlotte reference."""
+    row = conn.execute("SELECT area, root_domain FROM leads WHERE lead_key = ?", (lead_key,)).fetchone()
+    keys = {d for d in (sm.key_domain(x) for x in json.loads(row["root_domain"] or "[]")) if d}
+    run_id = db.latest_overture_run_id(conn, row["area"]) if keys else None
+    if run_id is None:
+        return 0
+    recs = [{"domains": json.loads(r[0] or "[]")} for r in conn.execute(
+        "SELECT l.root_domain FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
+        "WHERE f.run_id = ? AND l.area = ?", (run_id, row["area"]))]
+    c = sm.domain_record_counts(recs)
+    return max(c.get(d, 0) for d in keys)
+
+
+_all_dm = [r[0] for r in dm.execute("SELECT lead_key FROM leads WHERE area = 'dom_area'")]
+check("union, no option_c run: the frame is the latest overture run's frame (same keys)",
+      db.union_frame_keys(dm, "dom_area") == db.frame_keys(dm, db.latest_overture_run_id(dm, "dom_area"))
+      and db.option_c_run_ids(dm, "dom_area") == [])
+check("union, no option_c run: every domain count equals the overture-only count (Charlotte unchanged)",
+      all(db.domain_frame_count(dm, k) == _old_domain_count(dm, k) for k in _all_dm + ["ovt:dother"]))
+check("union: an area with no run at all has an empty frame", db.union_frame_keys(dm, "no_area") == [])
+check("union: overture_run_id picks that run's frame instead of the latest",
+      db.union_frame_keys(dm, "dom_area", "run-old") == sorted(_dom_keys + ["ovt:dout"]))
+
+un = new_db("union.db")
+_u_rs = rowsets([raw(i, NAME2, f"{n} Example Ave", phones=(f"+170455505{n - 500:02d}",), websites=w)
+                 for n, (i, w) in enumerate(
+    (("un1", (W,)), ("un2", (W,)), ("un3", (B,))), start=500)])
+_gpl_fields = lambda w: {"business_name": ls.source_field(NAME3, "option_c_site", w, DAY1, NAME3),        # noqa: E731
+                         "website": ls.source_field(w, "option_c_site", w, DAY1, w)}
+_g1 = db.rows_from_option_c("fakepid-0001", _gpl_fields(W), attrs={"venue": None})
+_g2 = db.rows_from_option_c("fakepid-0002", _gpl_fields(S))
+check("rows_from_option_c: lead key gpl:<id>, source option_c, place_id set, no release or license",
+      (_g1["lead"]["lead_key"], _g1["lead"]["source"], _g1["lead"]["place_id"], _g1["lead"]["overture_release"],
+       _g1["lead"]["source_license"]) == ("gpl:fakepid-0001", "option_c", "fakepid-0001", None, None)
+      and json.loads(_g1["lead"]["root_domain"]) == ["wexadorn-example.com"])
+check("rows_from_option_c: an empty Place ID raises", isinstance(raises(lambda: db.rows_from_option_c("", {}),
+                                                                       ValueError), ValueError))
+with db.transaction(un):
+    db.insert_run(un, {"run_id": "u-ovt", "area": "ua", "kind": "overture", "query_sha256": "q",
+                       "started_at": "2026-12-11T00:00:00Z"})
+    _up = db.upsert_leads(un, _u_rs, "ua", "u-ovt")
+    db.add_frame_members(un, "u-ovt", _up["keys"])
+_ovt_only = db.union_frame_keys(un, "ua")
+with db.transaction(un):
+    for _rid, _st in (("u-oc1", "2026-12-12T00:00:00Z"), ("u-oc2", "2026-12-12T00:01:00Z"),
+                      ("u-oc3", "2026-12-12T00:02:00Z")):
+        db.insert_run(un, {"run_id": _rid, "area": "ua", "kind": "option_c", "query_sha256": "q", "started_at": _st})
+    db.upsert_lead(un, _g1, "ua", "u-oc1")
+    db.upsert_lead(un, _g2, "ua", "u-oc3")
+    db.add_frame_members(un, "u-oc1", ["gpl:fakepid-0001"])       # u-oc2 wrote nothing: no members
+    db.add_frame_members(un, "u-oc3", ["gpl:fakepid-0002"])
+    db.insert_run(un, {"run_id": "u-ocx", "area": "other", "kind": "option_c", "query_sha256": "q",
+                       "started_at": "2026-12-12T00:03:00Z"})
+    db.add_frame_members(un, "u-ocx", ["ovt:dother-x"])
+check("union: the overture frame plus the members of EVERY option_c run of the area (one with none included)",
+      db.union_frame_keys(un, "ua") == sorted(_ovt_only + ["gpl:fakepid-0001", "gpl:fakepid-0002"])
+      and db.option_c_run_ids(un, "ua") == ["u-oc1", "u-oc2", "u-oc3"])
+check("union: another area's option_c run is not in the frame", "ovt:dother-x" not in db.union_frame_keys(un, "ua"))
+check("domain count over the union: 2 Overture records + 1 gpl: lead -> 3 (overture-only would say 2)",
+      db.domain_frame_count(un, "ovt:un1") == 3 == db.domain_frame_count(un, "gpl:fakepid-0001")
+      and _old_domain_count(un, "ovt:un1") == 2)
+check("overture_match_records: the Overture leads of the latest overture frame only, as match records",
+      [r["key"] for r in db.overture_match_records(un, "ua")] == sorted(_up["keys"])
+      and db.overture_match_records(un, "no_area") == [])
+check("match_records: the same record as match_record over the stored rows",
+      db.match_records(un, ["gpl:fakepid-0001"]) == [db.match_record("gpl:fakepid-0001",
+                                                                     db.read_rows(un, "gpl:fakepid-0001")["fields"])])
+_g3 = db.rows_from_option_c("fakepid-0003", {"business_name": ls.source_field(NAME2, "option_c_site", B, DAY1, NAME2),
+                                              "address": ls.source_field("502 Example Avenue", "option_c_site", B,
+                                                                         DAY1, "502 Example Avenue"),
+                                              "postal_code": ls.source_field("28299", "option_c_site", B, DAY1,
+                                                                             "28299")})
+with db.transaction(un):
+    db.upsert_lead(un, _g3, "ua", "u-oc3")
+    db.add_frame_members(un, "u-oc3", ["gpl:fakepid-0003"])
+    _rg = db.recompute_address_groups(un, "ua")
+_grp = dict(un.execute("SELECT lead_key, address_group FROM leads").fetchall())
+check("recompute_address_groups: B6 over the union groups an Overture lead with a gpl: lead (same address, name)",
+      _grp["ovt:un3"] == _grp["gpl:fakepid-0003"] == sm.group_id(["ovt:un3", "gpl:fakepid-0003"])
+      and _rg["keys"] == db.union_frame_keys(un, "ua") and _rg["dedupe"]["groups"] == [["gpl:fakepid-0003", "ovt:un3"]])
+check("recompute_address_groups: every other frame lead is NULL", all(
+    v is None for k, v in _grp.items() if k not in ("ovt:un3", "gpl:fakepid-0003")))
+_hashes = dict(un.execute("SELECT lead_key, content_sha256 FROM leads").fetchall())
+with db.transaction(un):
+    db.recompute_address_groups(un, "ua")
+check("recompute_address_groups: a second pass changes nothing (groups and content hashes)",
+      dict(un.execute("SELECT lead_key, address_group FROM leads").fetchall()) == _grp
+      and dict(un.execute("SELECT lead_key, content_sha256 FROM leads").fetchall()) == _hashes)
+with db.transaction(un):
+    db.add_option_c_link(un, "fakepid-0009", "ovt:un1", ("a", "c"), "u-oc3")
+    db.set_oc_match(un, "ovt:un1", "matched")
+    db.insert_meta(un, "option_c_counts:u-oc3", '{"hits":1}')
+check("add_option_c_link: how is stored as the joined rule letters; set_oc_match writes the column",
+      un.execute("SELECT how, run_id FROM option_c_links WHERE place_id = 'fakepid-0009'").fetchone()[:] == ("a,c", "u-oc3")
+      and un.execute("SELECT oc_match FROM leads WHERE lead_key = 'ovt:un1'").fetchone()[0] == "matched")
+check("set_oc_match: only matched, ambiguous or none", isinstance(raises(lambda: db.set_oc_match(un, "ovt:un1", "yes"),
+                                                                         ValueError), ValueError))
+check("insert_meta: a repeated key raises", isinstance(raises(lambda: db.insert_meta(un, "option_c_counts:u-oc3", "x"),
+                                                              sqlite3.IntegrityError), sqlite3.IntegrityError))
+check("known_place_ids and held_lead_keys: leads.place_id plus option_c_links; the linked lead keys",
+      db.known_place_ids(un) == {"fakepid-0001", "fakepid-0002", "fakepid-0003", "fakepid-0009"}
+      and db.held_lead_keys(un) == {"ovt:un1"})
+check("union: the schema version is unchanged (1)", db.schema_version(un) == 1 == db.SCHEMA_VERSION)
+
 # ================================================================================== 9. no names in output, no DuckDB
 _tree = ast.parse(open(os.path.join(SRC, "e2e_db.py"), encoding="utf-8").read())
 _imports = {a.name for n in ast.walk(_tree) if isinstance(n, ast.Import) for a in n.names} | {

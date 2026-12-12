@@ -849,13 +849,45 @@ rc, outa, _e = job(["load", "--area", "no_such_area", "--release", RELEASE, "--f
                    os.path.join(TMP, "job_badarea"))
 check("load: an unknown area -> STOP, non-zero", rc not in (0, None) and "STOP" in outa)
 
+# ---- the load's B6 runs over the area frame: Overture leads plus every option_c run's gpl: leads
+import source_option_c as oc  # noqa: E402
+
+D6 = os.path.join(TMP, "job_union")
+rc, _o, exc = job(LOAD(P1), D6)
+c6 = dbc(D6)
+c6.execute("INSERT INTO option_c_links(place_id, lead_key, how, run_id) VALUES ('fakepid-sj01', 'ovt:j-plain', "
+           "'c', 'pre')")                                       # j-plain already holds a Place ID
+_oc_site = "https://www.kestrelmoorden.com/"
+_oc_page = ('<script type="application/ld+json">' + json.dumps(
+    {"@type": "BarberShop", "name": PLAIN_NAME, "telephone": "+17045550539",
+     "address": {"@type": "PostalAddress", "streetAddress": "500 Dogwood Drive", "postalCode": "28299"}})
+    + "</script>")
+_occ, _t, exc_oc = captured(lambda: oc.run_option_c(
+    c6, "charlotte_dev", oc.FakeDiscovery([{"place_id": "fakepid-sj02", "website": _oc_site}]),
+    oc.FakeFetcher({_oc_site: {"final_url": _oc_site, "text": _oc_page}}), run_id="oc-sj-1", today=RETRIEVED))
+_g6 = dict(c6.execute("SELECT lead_key, address_group FROM leads").fetchall())
+_pair = sm.group_id(["gpl:fakepid-sj02", "ovt:j-plain"])
+check("union load: the option C find (held lead qualifies) is written and grouped with the Overture lead (B6)",
+      rc == 0 and exc_oc is None and _occ["ambiguous"] == 1 and _g6.get("gpl:fakepid-sj02") == _pair
+      and _g6.get("ovt:j-plain") == _pair)
+rc, out6, exc = job(LOAD(P1), D6)
+_g6b = dict(c6.execute("SELECT lead_key, address_group FROM leads").fetchall())
+check("union load: a later Overture load keeps that group (its B6 covers the gpl: lead) and counts it",
+      rc == 0 and _g6b == _g6 and "groups 2   " in out6
+      and "inserted 0   updated 0   unchanged 11   rejected 2   leads 11" in out6)
+check("union load: the overture run's own frame and frame hash stay the 11 Overture keys",
+      e2e_db.runs(c6, kind="overture")[-1]["frame_sha256"] == e2e_db.frame_sha256(JOB_KEYS)
+      and e2e_db.union_frame_keys(c6, "charlotte_dev") == sorted(JOB_KEYS + ["gpl:fakepid-sj02"]))
+
 # ---- no names in any captured output
 _all = "\n".join(ALL_OUT).lower()
-check("output: captured output of every job call above was collected (12 calls)", len(ALL_OUT) == 12)
+check("output: captured output of every job call above was collected (14 job calls, 1 option C run)",
+      len(ALL_OUT) == 15)
 check("output: the planted name never appears in captured stdout or stderr of the job",
       JOB_PLANTED.lower() not in _all and "brindlecove" not in _all)
 check("output: no invented fixture name appears in any captured job output",
       not any(n.lower() in _all for n in JOB_NAMES + INVENTED))
+check("output: no Place ID appears in any captured output", "fakepid" not in _all)
 
 # ---- cleanup ----------------------------------------------------------------------------------------------
 for c in _conns:
