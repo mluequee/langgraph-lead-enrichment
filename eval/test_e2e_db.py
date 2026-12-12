@@ -397,7 +397,8 @@ for rs in RS:
                             overture_release=RELEASE, source_license=conv["source_license"], run_id="graph-1",
                             code_commit="abc123",
                             source_attrs={**conv["source_attrs"],
-                                          "address_group": "addr:0123456789abcdef" if k == "ovt:e2e-a" else None})
+                                          "address_group": "addr:0123456789abcdef" if k == "ovt:e2e-a" else None,
+                                          "domain_frame_count": 0})     # no overture run in this database
     _ok_init &= st == want
 check("round trip: state_to_rows(lead_to_state(rows)) == the stored rows, for every lead", _ok_rt)
 check("round trip: lead_to_state equals initial_state built from the converter output", _ok_init)
@@ -482,6 +483,79 @@ check("frames: runs() returns the run with its counts and frame hash",
       and _run[0]["finished_at"] == "2026-12-11T00:01:00Z")
 check("view: name_scan_business_names holds one row per stored business name",
       fm.execute("SELECT count(*) FROM name_scan_business_names").fetchone()[0] == 3)
+
+# ================================================================================== 8b. domain_frame_count (B8 input)
+W, B, S, Y, Z = ("https://www.wexadorn-example.com/", "https://brivatto-example.com/", "https://selmuric-example.com/",
+                 "https://yorvantel-example.com/", "https://zanquiver-example.com/")
+BOOKSY = "https://booksy.com/a-example"
+DOM = [  # (id, websites); every lead has the same invented name, only the domains matter here
+    *[(f"dw{i}", (W, BOOKSY)) for i in range(1, 5)],         # W on 4 frame records (booksy on them too)
+    *[(f"db{i}", (B,)) for i in range(1, 4)],                # B on 3
+    ("ds1", (S,)),                                           # S on 1
+    ("dy1", (Y,)),                                           # Y on 2 (dy1 and dtwo)
+    ("dtwo", (Y, Z)),                                        # two key domains: Y on 2, Z on 1 -> max 2 (not 3)
+    ("dp1", (BOOKSY,)),                                      # a shared platform only -> 0 (booksy is on 5 records)
+    ("dn1", ()),                                             # no website -> 0
+]
+DOM_OUT = ("dout", (W,))                                     # same area, not in the latest frame
+DOM_OTHER = ("dother", (W,))                                 # another area with its own run
+dm = new_db("domains.db")
+_dom_rs = rowsets([raw(i, NAME2, "400 Example Ave", websites=w) for i, w in DOM])
+_dom_keys = [rs["lead"]["lead_key"] for rs in _dom_rs]
+load(dm, _dom_rs + rowsets([raw(*DOM_OUT[:1], NAME2, "400 Example Ave", websites=DOM_OUT[1])]), "run-d1", "dom_area")
+load(dm, rowsets([raw(*DOM_OTHER[:1], NAME2, "400 Example Ave", websites=DOM_OTHER[1])]), "run-o1", "other_area")
+check("domain count: before any overture run every lead counts 0",
+      all(db.domain_frame_count(dm, k) == 0 for k in _dom_keys))
+
+
+def _frame_run(conn, run_id, area, keys, started):
+    with db.transaction(conn):
+        db.insert_run(conn, {"run_id": run_id, "area": area, "kind": "overture", "query_sha256": "q",
+                             "started_at": started})
+        db.add_frame_members(conn, run_id, keys)
+
+
+_frame_run(dm, "run-old", "dom_area", _dom_keys + ["ovt:dout"], "2026-12-10T00:00:00Z")   # older frame holds dout
+_frame_run(dm, "run-d1", "dom_area", _dom_keys, "2026-12-11T00:00:00Z")                   # latest frame: not dout
+_frame_run(dm, "run-o1", "other_area", ["ovt:dother"], "2026-12-12T00:00:00Z")
+check("domain count: latest_overture_run_id picks the area's latest run",
+      db.latest_overture_run_id(dm, "dom_area") == "run-d1" and db.latest_overture_run_id(dm, "other_area") == "run-o1"
+      and db.latest_overture_run_id(dm, "no_area") is None)
+_dc = {k[4:]: db.domain_frame_count(dm, k) for k in _dom_keys + ["ovt:dout", "ovt:dother"]}
+check("domain count: 4 records carry the domain -> 4", all(_dc[f"dw{i}"] == 4 for i in range(1, 5)))
+check("domain count: 3 records -> 3", all(_dc[f"db{i}"] == 3 for i in range(1, 4)))
+check("domain count: 1 record -> 1", _dc["ds1"] == 1)
+check("domain count: two key domains -> the maximum (2), not the sum", _dc["dtwo"] == 2 and _dc["dy1"] == 2)
+check("domain count: a shared platform only -> 0 (though on 5 frame records)", _dc["dp1"] == 0)
+check("domain count: no website -> 0", _dc["dn1"] == 0)
+check("domain count: only the latest frame counts; a non-member is counted against it (4, not 5)", _dc["dout"] == 4)
+check("domain count: another area's frame is separate (1)", _dc["dother"] == 1)
+check("domain count: counting is source_match's (frame_shared_domains limit 3 on the same records)",
+      sm.frame_shared_domains([{"domains": json.loads(db.read_rows(dm, k)["lead"]["root_domain"])} for k in _dom_keys])
+      == frozenset({"wexadorn-example.com", "brivatto-example.com", "booksy.com"}))
+_stw = db.lead_to_state(dm, "ovt:dw1", "g", "c")
+check("domain count: lead_to_state puts the int in source_attrs next to address_group",
+      _stw["source_attrs"]["domain_frame_count"] == 4 and type(_stw["source_attrs"]["domain_frame_count"]) is int
+      and "address_group" in _stw["source_attrs"])
+check("domain count: state round trip still equals the stored rows (count dropped, never stored)",
+      all(db.state_to_rows(db.lead_to_state(dm, k, "g", "c")) == db.read_rows(dm, k) for k in _dom_keys))
+check("domain count: never in attrs_json", all("domain_frame_count" not in json.loads(r[0])
+                                               for r in dm.execute("SELECT attrs_json FROM leads")))
+_hash_before = dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall())
+_frame_run(dm, "run-d2", "dom_area", [k for k in _dom_keys if k != "ovt:dw4"], "2026-12-12T00:00:00Z")
+_stw2 = db.lead_to_state(dm, "ovt:dw1", "g", "c")
+check("domain count: a new frame without one W record -> 3", _stw2["source_attrs"]["domain_frame_count"] == 3)
+check("domain count: changing the frame leaves every stored content_sha256 unchanged",
+      dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall()) == _hash_before)
+check("domain count: the recomputed hash from the state equals the stored one with either count",
+      db.state_to_rows(_stw)["lead"]["content_sha256"] == db.state_to_rows(_stw2)["lead"]["content_sha256"]
+      == _hash_before["ovt:dw1"])
+_again = load(dm, rowsets([raw(i, NAME2, "400 Example Ave", websites=w) for i, w in DOM]), "run-d3", "dom_area")
+check(f"domain count: a second load is unchanged {len(DOM)}, updated 0, inserted 0",
+      (_again["unchanged"], _again["updated"], _again["inserted"]) == (len(DOM), 0, 0)
+      and dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall()) == _hash_before)
+check("domain count: a missing lead raises KeyError", isinstance(raises(lambda: db.domain_frame_count(dm, "ovt:nope"),
+                                                                        KeyError), KeyError))
 
 # ================================================================================== 9. no names in output, no DuckDB
 _tree = ast.parse(open(os.path.join(SRC, "e2e_db.py"), encoding="utf-8").read())

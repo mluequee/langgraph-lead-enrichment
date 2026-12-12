@@ -241,8 +241,16 @@ check("sql charlotte_dev: no parameter value appears in the SQL text",
 TEST_AREA = Area(name="test_region_area", lon_lo=-100.5, lon_hi=-99.5, lat_lo=40.0, lat_hi=41.0,
                  locality="Exampleton", region="QX", data_dir="data/e2e/test_region_area")
 sql_r, params_r = so.build_query(TEST_AREA, "/tmp/never/read.parquet")
-check("sql region area: region clause on addresses[1] with a bound value",
-      "addresses[1].region = $region" in sql_r and params_r["region"] == "QX")
+check("sql region area: region clause on addresses[1] with a bound value, both sides normalized (B10)",
+      "\n  AND regexp_replace(upper(trim(addresses[1].region)), '^US-', '') = $region" in sql_r
+      and params_r["region"] == "QX" and sql_r.count("$region") == 1)
+check("sql charlotte_dev: query text unchanged by B10 (sha256 recorded for the Charlotte pull)",
+      so.query_sha256(sql) == "a2babf7a87f573fdd43136a462b2dcf1558ca071b0ee1a998f698c216c59cd40"
+      and so.query_sha256(so.build_query(area, "another-glob")[0]) == so.query_sha256(sql))
+for _raw, _want in (("TN", "TN"), ("US-TN", "TN"), ("tn", "TN"), (" US-tn ", "TN"), ("us-tn", "TN"),
+                    ("US-US-TN", "US-TN"), ("NC", "NC"), ("US-NC", "NC")):
+    check(f"norm_region: {_raw!r} -> {_want!r}", so.norm_region(_raw) == _want)
+check("norm_region: a non-string is refused", isinstance(raises(lambda: so.norm_region(None), TypeError), TypeError))
 check("sql region area: locality clause too", "lower(addresses[1].locality) = lower($locality)" in sql_r
       and params_r["locality"] == "Exampleton")
 check("sql region area: no parameter value appears in the SQL text",
@@ -378,6 +386,28 @@ check("query: rows carry exactly the selected columns", all(tuple(r) == so.SELEC
 sql_r, params_r = so.build_query(TEST_AREA, FX_PATH)
 check("query region area: selects only the record with the matching region",
       sorted(r["id"] for r in so.fetch_rows(qcon, sql_r, params_r)) == ["fx-region-in"])
+
+# B10 on synthetic parquet: region formats, an area with region "TN" built here (never registered), no locality.
+REGION_AREA = Area(name="test_region_tn", lon_lo=-100.5, lon_hi=-99.5, lat_lo=40.0, lat_hi=41.0, region="TN",
+                   data_dir="data/e2e/test_region_tn")
+_REGION_ROWS = {"rg-tn": "TN", "rg-us-tn": "US-TN", "rg-lower": "tn", "rg-padded": " US-tn ", "rg-nc": "NC",
+                "rg-us-nc": "US-NC", "rg-null": None, "rg-double": "US-US-TN"}
+rcon = offline()
+rcon.execute(f"CREATE TABLE rg ({FX_COLUMNS})")
+rcon.executemany("INSERT INTO rg VALUES (" + ", ".join(["?"] * 14) + ")",
+                 [fx(k, None, "barber", locality="Exampleton", region=v, box=TEST_BOX) for k, v in _REGION_ROWS.items()])
+REGION_PATH = os.path.join(TMP, "places_regions.parquet").replace("\\", "/")
+rcon.execute("COPY rg TO $p (FORMAT PARQUET)", {"p": REGION_PATH})
+_sql_tn, _params_tn = so.build_query(REGION_AREA, REGION_PATH)
+_got_tn = sorted(r["id"] for r in so.fetch_rows(rcon, _sql_tn, _params_tn))
+check("query B10: region 'TN' keeps exactly TN, US-TN, tn and ' US-tn ' (4 rows)",
+      _got_tn == sorted(["rg-tn", "rg-us-tn", "rg-lower", "rg-padded"]))
+check("query B10: NC, US-NC, NULL and a doubled 'US-US-TN' are excluded",
+      not ({"rg-nc", "rg-us-nc", "rg-null", "rg-double"} & set(_got_tn)))
+check("query B10: the region is a bound parameter, 'TN' never in the SQL text",
+      _params_tn["region"] == "TN" and "TN" not in _sql_tn and "US-" in _sql_tn)
+check("query B10: the TN area was built in the test, never registered", "test_region_tn" not in AREAS
+      and set(AREAS) == {"charlotte_dev"})
 
 _out = os.path.join(TMP, "frame", "charlotte_dev.parquet")
 res = so.copy_frame(qcon, area, FX_PATH, _out)

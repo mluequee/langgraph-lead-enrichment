@@ -16,6 +16,8 @@ Idempotency (plan section 5, rulings of 2026-12-11):
   timestamps, so a second pass on a later date (or a later release with the same content) is `unchanged`.
 - address_group lives in the leads column only, never in attrs_json, so it is outside content_sha256; lead_to_state
   adds it to source_attrs and state_to_rows takes it back out.
+- domain_frame_count (B8 input) is never stored: lead_to_state computes it from the latest overture run's frame and
+  adds it to source_attrs; state_to_rows drops it. So it is outside content_sha256 too.
 
 Departures from the plan text (reported with Part 3): column types are added where the plan gives none; the leads
 CHECK is wrapped in coalesce(..., 0) and lead_key is NOT NULL, because SQLite lets a CHECK that evaluates to NULL
@@ -38,6 +40,8 @@ FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
 RUN_KINDS = ("overture", "option_c")
 SOCIAL_PREFIX = "social:"
+# source_attrs keys that lead_to_state adds and that are never stored in attrs_json (so never in content_sha256).
+STATE_ONLY_ATTRS = ("address_group", "domain_frame_count")
 
 _SCHEMA_V1 = [
     """CREATE TABLE schema_meta(
@@ -265,7 +269,7 @@ def _rowset(lead_key, source, overture_id, place_id, overture_release, source_li
                   if any(v is not None for v in sf.values())]
     field_rows += [_field_row(lead_key, SOCIAL_PREFIX + p, sf) for p, sf in sorted((socials or {}).items())
                    if any(v is not None for v in sf.values())]
-    attrs = {k: v for k, v in dict(attrs or {}).items() if k != "address_group"}
+    attrs = {k: v for k, v in dict(attrs or {}).items() if k not in STATE_ONLY_ATTRS}
     lead = {"lead_key": lead_key, "source": source, "overture_id": overture_id, "place_id": place_id,
             "overture_release": overture_release, "source_license": source_license,
             "attrs_json": canonical_json(attrs)}
@@ -398,7 +402,8 @@ def lead_to_state(conn, lead_key, run_id, code_commit):
             fields[name] = sf
     attrs = json.loads(lead["attrs_json"])
     attrs["address_group"] = lead["address_group"]
-    place_id = lead["place_id"] if lead["place_id"] is not None else lead["linked_place_id"]
+    attrs["domain_frame_count"] = domain_frame_count(conn, lead_key)
+    place_id =lead["place_id"] if lead["place_id"] is not None else lead["linked_place_id"]
     return lead_state.initial_state(lead_key, lead["source"], fields=fields, socials=socials, place_id=place_id,
                                     overture_id=lead["overture_id"], overture_release=lead["overture_release"],
                                     source_license=lead["source_license"], run_id=run_id, code_commit=code_commit,
@@ -413,6 +418,7 @@ def state_to_rows(state):
         raise ValueError(f"lead source {source!r} is not stored in the e2e database")
     attrs = dict(state.get("source_attrs") or {})
     group = attrs.pop("address_group", None)
+    attrs.pop("domain_frame_count", None)          # derived from the frame on every load, never stored
     fields = {n: state[n] for n in lead_state.SOURCE_FIELDS}
     rs = _rowset(state["lead_key"], source, state["overture_id"],
                  state["place_id"] if source == "option_c" else None, state["overture_release"],
@@ -423,10 +429,11 @@ def state_to_rows(state):
     return rs
 
 
-def write_graph_result(conn, graph_run_id, state, finished_at=None):
+def write_graph_result(conn, graph_run_id, state, finished_at=None, own_transaction=True):
     """Store a lead's final graph state under (graph_run_id, lead_key). A repeat of the same pair is refused
-    (sqlite3.IntegrityError)."""
-    with transaction(conn):
+    (sqlite3.IntegrityError). own_transaction=False writes inside the caller's transaction() (e2e_run writes a
+    whole graph run in one transaction)."""
+    with transaction(conn) if own_transaction else contextlib.nullcontext():
         conn.execute(
             "INSERT INTO graph_results(graph_run_id, lead_key, status, route, intake_json, reason_codes_json, "
             "stage_status_json, code_commit, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -458,6 +465,31 @@ def runs(conn, area=None, kind=None):
         sql += " AND kind = ?"
         args.append(kind)
     return [dict(r) for r in conn.execute(sql + " ORDER BY started_at, run_id", args)]
+
+
+def latest_overture_run_id(conn, area):
+    """run_id of the area's latest overture source run (runs() order: started_at, then run_id), or None."""
+    rs = runs(conn, area=area, kind="overture")
+    return rs[-1]["run_id"] if rs else None
+
+
+def domain_frame_count(conn, lead_key):
+    """B8 input: how many leads of the lead's area in the latest overture run's frame (frame_members) carry the
+    lead's key domain. All of the lead's key domains are counted and the maximum is returned. Shared platforms are
+    not key domains; a lead with no key domain, or an area with no overture run, gives 0. The count uses
+    source_match.domain_record_counts (the same counting as frame_shared_domains); the threshold is intake's."""
+    row = conn.execute("SELECT area, root_domain FROM leads WHERE lead_key = ?", (lead_key,)).fetchone()
+    if row is None:
+        raise KeyError("lead not found")
+    keys = {d for d in (source_match.key_domain(x) for x in json.loads(row["root_domain"] or "[]")) if d}
+    run_id = latest_overture_run_id(conn, row["area"]) if keys else None
+    if run_id is None:
+        return 0
+    records = [{"domains": json.loads(r[0] or "[]")} for r in conn.execute(
+        "SELECT l.root_domain FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
+        "WHERE f.run_id = ? AND l.area = ?", (run_id, row["area"]))]
+    counts = source_match.domain_record_counts(records)
+    return max(counts.get(d, 0) for d in keys)
 
 
 def duplicate_groups(conn):

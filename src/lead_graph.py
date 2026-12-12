@@ -1,8 +1,14 @@
 """End-to-end lead graph (phase 1; plan section 8, protocol sections 10 and 11).
 
     intake -> qualify -> owner -> contact -> score_route -> crm_sync -> END      (all nodes async)
+    intake -- skip --------------------------> score_route
 
-Phase 1: every stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
+Phase 2: intake applies the Appendix B8 rules (src/source_intake.py): intake = {decision, reasons}, stage status
+'ok'. A skipped lead gets the reasons as reason codes, qualify, owner and contact 'skipped', and a conditional edge
+takes it to score_route (no paid stage runs). Intake reasons are not forced-review reasons: a skipped lead ends
+status 'ok' with route None (its route name is Appendix E's, later).
+
+Phase 1: every other stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
 bookkeeping: score_route sends a lead that carries an error or a forced-review reason to route 'needs_review'
 (status needs_review unless it is already error), and crm_sync, the last node, marks a lead still 'running' as 'ok'.
 Owner wraps the frozen Get Persons graph (src/owner_node.py); its runner is the stub unless E2E_OWNER_MODE is
@@ -40,6 +46,7 @@ from langgraph.types import Command, TimeoutPolicy           # noqa: E402
 
 import lead_state                                            # noqa: E402
 import owner_node                                            # noqa: E402
+import source_intake                                         # noqa: E402
 from lead_state import STAGES, LeadState                     # noqa: E402
 
 DEFAULT_TIMEOUT = 30.0
@@ -57,10 +64,31 @@ def needs_review(state) -> bool:
         r in FORCED_REVIEW_REASONS or r.startswith(FORCED_REVIEW_PREFIXES) for r in reasons)
 
 
-# ---- placeholders ------------------------------------------------------------------------------------------
+# ---- intake (phase 2; plan decisions 9 and 15) --------------------------------------------------------------
+
+INTAKE_SKIPPED_STAGES = ("qualify", "owner", "contact")
+
 
 async def intake_node(state):
-    return {"stage_status": {"intake": "placeholder"}}
+    """Appendix B8 rules (source_intake.decide). A skip marks qualify, owner and contact 'skipped' and records the
+    reasons; the conditional edge then sends the lead straight to score_route, so no paid stage runs on it."""
+    d = source_intake.decide(state)
+    out = {"intake": {"decision": d["decision"], "reasons": list(d["reasons"])}, "stage_status": {"intake": "ok"}}
+    if d["decision"] == "skip":
+        out["reason_codes"] = list(d["reasons"])
+        out["stage_status"].update({s: "skipped" for s in INTAKE_SKIPPED_STAGES})
+    return out
+
+
+def intake_route(state) -> str:
+    """Conditional edge after intake: 'skip' -> score_route, anything else -> qualify."""
+    return "skip" if (state.get("intake") or {}).get("decision") == "skip" else "keep"
+
+
+INTAKE_PATH_MAP = {"keep": "qualify", "skip": "score_route"}
+
+
+# ---- placeholders ------------------------------------------------------------------------------------------
 
 
 async def qualify_node(state):
@@ -146,7 +174,8 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None):
     for name in STAGES:
         b.add_node(name, nodes[name], timeout=t.get(name))
     b.add_edge(START, STAGES[0])
-    for a, z in zip(STAGES, STAGES[1:]):
+    b.add_conditional_edges("intake", intake_route, INTAKE_PATH_MAP)
+    for a, z in zip(STAGES[1:], STAGES[2:]):
         b.add_edge(a, z)
     b.add_edge(STAGES[-1], END)
     return b.compile(checkpointer=checkpointer)

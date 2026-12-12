@@ -99,9 +99,18 @@ def build_query(area, source_glob):
         sql += "\n  AND lower(addresses[1].locality) = lower($locality)"
         params["locality"] = area.locality
     if area.region is not None:
-        sql += "\n  AND addresses[1].region = $region"
-        params["region"] = area.region
+        # Appendix B10: both sides trimmed, uppercased, one leading "US-" stripped ("TN" and "US-TN" both match).
+        sql += "\n  AND regexp_replace(upper(trim(addresses[1].region)), '^US-', '') = $region"
+        params["region"] = norm_region(area.region)
     return sql, params
+
+
+def norm_region(s):
+    """Appendix B10: trim, uppercase, strip ONE leading 'US-' ('us-tn ' -> 'TN', 'US-US-TN' -> 'US-TN')."""
+    if not isinstance(s, str):
+        raise TypeError("region must be a string")
+    s = s.strip().upper()
+    return s[3:] if s.startswith("US-") else s
 
 
 def query_sha256(sql):

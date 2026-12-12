@@ -329,9 +329,13 @@ check("schema: an unknown source field or field source is refused",
 # ---- 2. graph shape ----------------------------------------------------------------------------------------
 g = lead_graph.build_lead_graph()
 edges = g.builder.edges
-check("shape: START -> intake -> qualify -> owner -> contact -> score_route -> crm_sync -> END",
-      edges == {("__start__", "intake"), ("intake", "qualify"), ("qualify", "owner"), ("owner", "contact"),
+check("shape: START -> intake, qualify -> owner -> contact -> score_route -> crm_sync -> END (fixed edges)",
+      edges == {("__start__", "intake"), ("qualify", "owner"), ("owner", "contact"),
                 ("contact", "score_route"), ("score_route", "crm_sync"), ("crm_sync", "__end__")})
+branches = {k: dict(v) for k, v in g.builder.branches.items() if v}
+check("shape: one conditional edge, from intake: keep -> qualify, skip -> score_route",
+      set(branches) == {"intake"} and len(branches["intake"]) == 1
+      and next(iter(branches["intake"].values())).ends == {"keep": "qualify", "skip": "score_route"})
 check("shape: the six stages plus the error handler, nothing else",
       set(g.builder.nodes) == set(ls.STAGES) | {"__default_error_handler__"})
 check("shape: every node and the error handler is async",
@@ -370,9 +374,11 @@ def run_one(runner=None, timeouts=None, lead=None):
 res = run_one()
 check("placeholders: every source field is unchanged",
       all(res[n] == lead[n] for n in ls.SOURCE_FIELDS + ("socials", "place_id", "lead_key", "source")))
-check("placeholders: every stage 'placeholder' (stub owner too), status ok, route None, no reasons",
-      res["stage_status"] == {s: "placeholder" for s in ls.STAGES} and res["status"] == "ok"
-      and res["route"] is None and res["reason_codes"] == [] and res["errors"] == [])
+check("placeholders: intake 'ok', every other stage 'placeholder' (stub owner too), status ok, route None, no reasons",
+      res["stage_status"] == {s: "ok" if s == "intake" else "placeholder" for s in ls.STAGES}
+      and res["status"] == "ok" and res["route"] is None and res["reason_codes"] == [] and res["errors"] == [])
+check("placeholders: the fixture lead is kept by intake with no reasons",
+      res["intake"] == {"decision": "keep", "reasons": []})
 check("placeholders: the stub owner output is a blank with gp_status 'stub'",
       res["owner"]["first"] is None and res["owner"]["gp_status"] == "stub" and set(res["owner"]) == set(owner_node.OWNER_KEYS))
 

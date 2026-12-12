@@ -243,12 +243,19 @@ def make_record(key, name, phones=(), websites=(), freeform="", postcode=""):
     }
 
 
-def frame_shared_domains(records, limit=DOMAIN_ROW_LIMIT):
-    """Registered domains on `limit` or more records (counted once per record)."""
+def domain_record_counts(records):
+    """Counter {registered domain: number of records carrying it}, each domain counted once per record. The one
+    counting rule for B2(b)/B6(b) (frame_shared_domains, limit 3) and intake's stored domain_frame_count (e2e_db;
+    B8 skips at 4 in source_intake). Thresholds stay with their callers."""
     c = Counter()
     for r in records:
-        c.update(r["domains"])
-    return frozenset(d for d, n in c.items() if n >= limit)
+        c.update(frozenset(r["domains"]))
+    return c
+
+
+def frame_shared_domains(records, limit=DOMAIN_ROW_LIMIT):
+    """Registered domains on `limit` or more records (counted once per record)."""
+    return frozenset(d for d, n in domain_record_counts(records).items() if n >= limit)
 
 
 def _key_domains(r, shared):
