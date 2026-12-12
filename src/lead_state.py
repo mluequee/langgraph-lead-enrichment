@@ -129,6 +129,16 @@ ROUTES = ("email_ready", "phone_or_visit", "needs_review")
 
 LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:")}
 
+# Intake reason codes (phase 2 plan section 7; the Appendix A code each maps to is in the comment).
+INTAKE_AT_NAME = "INTAKE_AT_NAME"                       # "@" in the name (intake.skip_reason)      NOT_INDEPENDENT
+INTAKE_DENYLIST = "INTAKE_DENYLIST"                     # Place ID denylist (intake.skip_reason)    NOT_INDEPENDENT
+INTAKE_CLOSED = "INTAKE_CLOSED"                         # operating_status = permanently_closed    NOT_OPERATING
+INTAKE_BRAND = "INTAKE_BRAND"                           # brand name or wikidata present           NOT_INDEPENDENT
+INTAKE_SHARED_DOMAIN = "INTAKE_SHARED_DOMAIN"           # key domain on 4 or more frame records    NOT_INDEPENDENT
+INTAKE_DUPLICATE_ADDRESS = "INTAKE_DUPLICATE_ADDRESS"   # B6 address group member                  DUPLICATE_ADDRESS
+INTAKE_REASONS = (INTAKE_AT_NAME, INTAKE_DENYLIST, INTAKE_CLOSED, INTAKE_BRAND, INTAKE_SHARED_DOMAIN,
+                  INTAKE_DUPLICATE_ADDRESS)
+
 
 def merge_dicts(left: dict | None, right: dict | None) -> dict:
     """Reducer: a node's dict update is merged into the stored dict (right wins per key)."""
@@ -152,6 +162,8 @@ class LeadState(TypedDict):
     overture_id: str | None
     overture_release: str | None
     source_license: str | None
+    source_attrs: dict                 # operating_status, overture_confidence, taxonomy_primary, basic_category,
+    #                                    brand_name, brand_wikidata, venue, address_group (phase 2)
     intake: dict | None                # {decision: keep|skip, reason}
     qualify: QualifyResult | None
     owner: OwnerOutput | None
@@ -176,11 +188,13 @@ def check_lead_key(lead_key, source) -> None:
 
 
 def initial_state(lead_key, source, fields=None, socials=None, place_id=None, overture_id=None,
-                  overture_release=None, source_license=None, run_id=None, code_commit=None) -> LeadState:
+                  overture_release=None, source_license=None, run_id=None, code_commit=None,
+                  source_attrs=None) -> LeadState:
     """A new lead before any stage has run.
 
     fields: {name: SourceField} for any of SOURCE_FIELDS; the rest start empty.
-    socials: {platform: SourceField}."""
+    socials: {platform: SourceField}.
+    source_attrs: source attributes the intake rules read (a dict; empty when not given)."""
     check_lead_key(lead_key, source)
     fields = dict(fields or {})
     unknown = set(fields) - set(SOURCE_FIELDS)
@@ -192,7 +206,7 @@ def initial_state(lead_key, source, fields=None, socials=None, place_id=None, ov
     state.update({
         "socials": {k: {**source_field(), **v} for k, v in (socials or {}).items()},
         "place_id": place_id, "overture_id": overture_id, "overture_release": overture_release,
-        "source_license": source_license,
+        "source_license": source_license, "source_attrs": dict(source_attrs or {}),
         "intake": None, "qualify": None, "owner": None, "contact": None, "route": None,
         "reason_codes": [], "stage_status": {s: "pending" for s in STAGES}, "errors": [],
         "status": "running", "run_id": run_id, "code_commit": code_commit,

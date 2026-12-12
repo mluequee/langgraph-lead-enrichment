@@ -67,7 +67,7 @@ ROWS = qual([
     ["Mobile Cuts by Mike", "https://instagram.com/mobilecuts", "550 Oak Rd, Atlanta, GA 30309, USA", "(404) 555-0115", pid(5), "g5"],
     ["Twin A Barbershop", "https://twina.example", "660 Elm St, Atlanta, GA 30310, USA", "(404) 555-0116", pid(6), "g6"],
     ["Twin B Barbershop", "", "660 Elm St, Atlanta, GA 30310, USA", "(404) 555-0116", pid(7), "g7"],
-    ["Roosters Men's Grooming Center - Midtown", "https://roosters.example/midtown", "770 Spring St, Atlanta, GA 30308, USA", "(404) 555-0117", pid(8), "g8"],
+    ["Fernhill Cook's Cabinet Garage - Midtown", "https://roosters.example/midtown", "770 Spring St, Atlanta, GA 30308, USA", "(404) 555-0117", pid(8), "g8"],
     ["Sarah @ Zephyr", "", "880 Pine St, Atlanta, GA 30309, USA", "(404) 555-0118", pid(9), "g9"],       # '@' rule
     ["Fade Lojzexf Barbershop", "", "990 Lake Rd, Roswell, GA 30075, USA", "(678) 555-0119", pid(10), "g10"],   # same name, other place
     ["No Id Barbers", "", "30 Oak St, Atlanta, GA 30303, USA", "(404) 555-0120", "", "g11"],                  # missing Place ID
@@ -115,7 +115,7 @@ fake_charlotte = os.path.join(BASE, "fake_charlotte.db")
 sdb.init_database(reset=True, db_path=fake_charlotte)
 import sqlite3                                   # noqa: E402
 c = sqlite3.connect(fake_charlotte)
-c.execute("INSERT INTO leads (place_id, business_name) VALUES ('ChIJCHARLOTTE00000000001', 'Roosters Men''s Grooming Center - Ballantyne')")
+c.execute("INSERT INTO leads (place_id, business_name) VALUES ('ChIJCHARLOTTE00000000001', 'Fernhill Cook''s Cabinet Garage - Ballantyne')")
 c.execute("INSERT INTO leads (place_id, business_name) VALUES ('ChIJCHARLOTTE00000000002', 'Some Other Charlotte Shop')")
 c.commit()
 c.close()

@@ -45,10 +45,10 @@ check("other domains stay usable when a shared set is given", oc.key_domain("htt
 check("all 29 listed platforms are in the set", len(oc.SHARED_PLATFORMS) == 29)
 
 # ---- generic-word stripping and name score
-check("generic words dropped", oc.name_tokens("The Barber Shop & Salon Studio LLC") == [])
+check("generic words dropped", oc.name_tokens("The Barbers Hair & Salon Studio LLC") == [])
 check("brand word survives", oc.name_tokens("Golden Roots Barbershop") == ["golden", "roots"])
 check("possessive apostrophe joined", oc.name_tokens("Dre's Cuts") == ["dres"])
-check("empty after stripping scores 0", oc.name_score("The Barber Shop", "Golden Roots") == 0.0)
+check("empty after stripping scores 0", oc.name_score("The Barbers Hair", "Golden Roots") == 0.0)
 check("same brand, different generic words scores 100", oc.name_score("Golden Roots Barbershop", "Golden Roots Hair Studio") == 100.0)
 check("different brands score low", oc.name_score("Golden Roots Barbershop", "Sunset Fades") < oc.NAME_CAND_MIN)
 check("word order does not matter", oc.name_score("Roots Golden", "Golden Roots") == 100.0)
@@ -200,7 +200,7 @@ auto, rev = run([hand(1, "Golden Roots Barbershop")], [ov("o1", "Sunset Fades")]
 check("no key hit and no similar name -> nothing in review", not auto and not rev)
 
 # a hand row with an empty-after-stripping name cannot be auto-confirmed on name alone
-auto, rev = run([hand(1, "The Barber Shop", phone="704-555-0101", street="1 A St")],
+auto, rev = run([hand(1, "The Barbers Hair", phone="704-555-0101", street="1 A St")],
                 [ov("o1", "Golden Roots", phones=["+17045550101"], street="2 B St")])
 check("all-generic hand name: no name score, no auto without a street match", 1 not in auto)
 

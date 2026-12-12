@@ -350,7 +350,7 @@ check("9: with the venv python missing (this temp repo has none) the hook blocks
       code != 0 and "pushme" not in remote_heads)
 
 # 11. --triage: facts about each tier 1 hit, never the text --------------------------------------------------------------------
-GENERIC_BIZ = "The Barber Shop"            # every token is in the generic-word list
+GENERIC_BIZ = "The Barbers Hair"            # every token is in the generic-word list
 repo, bare, base = remote_fixture("t11")
 write_config(repo, [{"path": "names.csv", "kind": "csv", "fields": [
     {"columns": "business_name", "kind": "business"}, {"columns": ["first", "last"], "kind": "owner"}]}])
