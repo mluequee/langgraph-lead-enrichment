@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered.
 
 ---
 
@@ -236,9 +236,135 @@ Edge cases:
 
 Unsure: reason code UNSURE plus the test that could not be decided.
 
-## Appendices B to G (added by amendment, each before its dev scoring run)
+## Appendix B. Source and intake (phase 2; committed by amendment 2026-12-12, before any Charlotte L1 or L2 label)
 
-- **B. Source and intake (phase 2):** option C matching against Overture, the no-website lead record, address-level dedupe, venue-first address parsing, phone-only never confirms, the Overture street number not treated as truth, dev gate.
+Disclosure. On 2026-12-11 the Charlotte frame was pulled (Overture release
+2026-11-18.0) and loaded: 440 leads. Its keys were compared with the frame
+rebuilt from the on-disk parquet under section 3: equal, same SHA-256 (G2
+observed). Counts of address groups and the region values seen were printed.
+No label has been entered. The matching rules below were settled while the
+code was built (2026-12-10 and 2026-12-11), before that pull. No rule or gate
+number was changed after a count was seen.
+
+Name score means the score in src/source_match.py (the phase 0 matcher's
+score) on names with generic words removed.
+
+B1. Records. The sourcing job writes one lead per Overture record
+(ovt:<id>) and per unmatched option C find (gpl:<place id>). Writes are
+idempotent on lead_key. A second sourcing pass on the same release inserts 0
+leads, and no lead_key, Overture id or Place ID appears twice anywhere in the
+database.
+
+B2. Option C matching against Overture. A find matches an Overture lead in
+the same area only when exactly one Overture lead meets one of these:
+(a) same E.164 phone and name score >= 60;
+(b) same root domain, not a shared platform and not on 3 or more frame
+    records, and name score >= 60;
+(c) same address key, both street numbers present and equal, and name score
+    >= 90.
+A match stores the Place ID against the Overture lead and writes no option C
+lead. If two or more Overture leads qualify, or the qualifying lead already
+holds a Place ID, the find is ambiguous: it is written as its own lead and
+counted. Each Overture lead takes at most one Place ID. Every compared value
+comes from the shop's own website, never from Google.
+
+B3. The no-website lead record. A discovery hit with no website on the
+shop's own domain (a booking or social platform counts as none) is not
+written to the frame. The number of such hits is recorded. Limit, stated with
+every frame number: a shop missing from Overture with no own website is not
+in the frame.
+
+B4. Venue-first address parsing. In a freeform address, the street line is
+the first comma-separated part that begins with a house number. Any parts
+before it are the venue, which is stored but never part of the address key.
+If no part begins with a number, the first part is the street and the number
+is empty.
+
+B5. Street numbers. The address key is the normalized street name (suffix
+and direction words standardized, unit and suite dropped) plus the 5-digit
+ZIP. It leaves out the house number. The street number is the leading run of
+digits in the street line chosen under B4. An Overture street number is
+never enough on its own: a number match never rescues a name score below the
+threshold. When address is the only evidence, the numbers must agree: B2(c)
+needs both present and equal, and B6(a) needs them equal or one of them
+empty (subject to the no-number rule in B6). A number mismatch never blocks a
+match or merge backed by a phone or a root domain under B2(a), B2(b) or
+B6(b).
+
+B6. Address-level dedupe. Over the whole frame (not the sample), two records
+are linked only if
+(a) they have the same address key, their street numbers are equal or one is
+    empty, and their name score is >= 90; or
+(b) their name score is >= 60 and they share an E.164 phone or a root domain
+    that is not a shared platform and not on 3 or more frame records,
+    whatever their street numbers.
+No-number rule: a record with an empty street number never links two records
+whose non-empty street numbers differ. If a no-number record meets (a) with
+records whose non-empty numbers differ, its (a)-only links are dropped; it
+stays linked only through a phone or root-domain link under (b).
+Groups: a connected set of linked records becomes a group only if every pair
+in it meets (a) or (b) directly. Groups are never formed by chaining. If a
+connected set is not such a clique, no group is formed: the records stay
+separate leads and the set is counted once as "linked but not a clique".
+Each group is marked DUPLICATE_ADDRESS, and intake skips every member
+(Appendix A: neither counts).
+Numbers-differ sets: records on one address key whose non-empty street
+numbers differ, with no phone or root-domain link, are not a duplicate. They
+form one set per address key, counted once as "same street and ZIP, numbers
+differ". A record joins a set only if its name score is >= 90 against
+another member. A no-number record blocked by the no-number rule is included.
+The same address with names that do not agree is never a duplicate (salon
+suites).
+Unstripped-name fallback: when stripping generic words leaves either name
+empty, the unstripped names are compared instead. This applies to B2 and B6
+alike. Under the fallback every rule, including the phone- and domain-backed
+ones, needs name score >= 90 (the 60 bar applies only to generic-stripped
+comparisons). With address as the only evidence, both street numbers must
+also be present and equal.
+The console shows counts only. Lead keys of every numbers-differ set and
+every linked-but-not-a-clique set go to a gitignored review file for G6.
+
+B7. Phone-only never confirms. A shared phone, domain or address on its own
+never confirms a match or a duplicate. Each confirmation also needs name
+agreement as in B2 or B6.
+
+B8. Intake rules. Intake uses only pulled fields: the unchanged
+src/intake.py rule; operating_status = permanently_closed -> NOT_OPERATING
+(temporarily_closed is kept); brand present -> NOT_INDEPENDENT; root domain
+on 4 or more frame records -> NOT_INDEPENDENT; B6 groups ->
+DUPLICATE_ADDRESS. Every candidate is measured once on the Charlotte 45 and
+goes forward to Nashville only if it skips no lead that L2 calls qualified.
+A rule changed after scoring is reported as post-hoc.
+
+B9. Dev gate (Charlotte; never applied to Nashville).
+G1: a second sourcing pass inserts 0 leads and creates 0 duplicates by any
+    key.
+G2: the job's Charlotte frame equals the protocol-literal 440-key frame
+    (same hash).
+G3: 0 field-evidence failures over every stored field.
+G4: 0 intake-skipped leads with L2 = qualified (L2 unsure among skips
+    reported).
+G5: source precision (L1 yes over yes plus no) >= 80% observed, Wilson 95%
+    reported.
+G6: 0 false merges when Marvin reviews every B6 group in the frame by hand.
+    The same review covers every numbers-differ set and every
+    linked-but-not-a-clique set; any such set found to be one shop is
+    reported as a missed merge.
+G7: every planted option C fixture case passes offline.
+Stated limit: no Charlotte data exercises option C.
+A failed gate stops the phase. No rule is changed to pass a gate without a
+dated amendment. A gate number changed after results have been seen is
+reported as post-hoc wherever the result appears.
+
+B10. Region comparison. Overture's address region is not one format: on the
+Charlotte frame the same state appears as "NC" and as "US-NC". Wherever a
+rule compares an area's region (section 4.1 "address region = TN"), both
+sides are trimmed, uppercased and stripped of one leading "US-" before they
+are compared, so "TN" and "US-TN" both match. This reads section 4.1; it
+does not change its area. Charlotte's area uses locality only.
+
+## Appendices C to G (added by amendment, each before its dev scoring run)
+
 - **C. Qualify (phase 3):** model use and rule checks, failed read returns `needs_review`, dev gate.
 - **D. Contact (phase 4):** source order, free checks, verifier mapping, owner vs shop tagging, dev gate.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
