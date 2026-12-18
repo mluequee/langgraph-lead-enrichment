@@ -35,21 +35,46 @@ def _s(v):
     return "" if v is None else str(v).strip()
 
 
-def check_worksheet(ws_path, sample_keys):
-    """Counter of problems by kind (only kinds that occurred)."""
-    wb = openpyxl.load_workbook(ws_path, read_only=True, data_only=True)
+def load_label_rows(ws_source):
+    """Every row of the Label sheet as a list of cell values. ws_source: a path, or a binary file object (the scorer
+    passes the very bytes it hashed)."""
+    wb = openpyxl.load_workbook(ws_source, read_only=True, data_only=True)
     try:
         ws = wb[ec.LABEL_SHEET]
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        return [list(r) for r in ws.iter_rows(values_only=True)]
     finally:
         wb.close()
+
+
+def _body(rows):
+    """The non-empty rows after the header, padded to the worksheet's width."""
+    return [r + [None] * (len(ec.WORKSHEET_COLUMNS) - len(r)) for r in rows[1:] if any(_s(v) for v in r)]
+
+
+def check_worksheet(ws_path, sample_keys):
+    """Counter of problems by kind (only kinds that occurred)."""
+    return check_rows(load_label_rows(ws_path), sample_keys)
+
+
+def read_labels(ws_source, sample_keys):
+    """(problems, labels) from ONE read of the worksheet: problems exactly as check_worksheet counts them; labels a
+    list of {column: stripped string} for the body rows, in sheet order (lead_key and the hand columns included)."""
+    rows = load_label_rows(ws_source)
+    problems = check_rows(rows, sample_keys)
+    labels = [] if problems.get("header_mismatch") else \
+        [{n: _s(r[i]) for i, n in enumerate(ec.WORKSHEET_COLUMNS)} for r in _body(rows)]
+    return problems, labels
+
+
+def check_rows(rows, sample_keys):
+    """check_worksheet on rows already read by load_label_rows."""
     p = Counter()
     if not rows or [_s(v) for v in rows[0][:len(ec.WORKSHEET_COLUMNS)]] != ec.WORKSHEET_COLUMNS \
             or any(_s(v) for v in rows[0][len(ec.WORKSHEET_COLUMNS):]):
         p["header_mismatch"] += 1
         return p
     col = {n: i for i, n in enumerate(ec.WORKSHEET_COLUMNS)}
-    body = [r + [None] * (len(ec.WORKSHEET_COLUMNS) - len(r)) for r in rows[1:] if any(_s(v) for v in r)]
+    body = _body(rows)
     if [_s(r[col["lead_key"]]) for r in body] != list(sample_keys):
         p["rows_not_sample"] += 1
     for r in body:
