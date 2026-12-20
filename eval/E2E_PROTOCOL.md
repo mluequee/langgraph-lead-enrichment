@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such.
 
 ---
 
@@ -362,6 +362,37 @@ rule compares an area's region (section 4.1 "address region = TN"), both
 sides are trimmed, uppercased and stripped of one leading "US-" before they
 are compared, so "TN" and "US-TN" both match. This reads section 4.1; it
 does not change its area. Charlotte's area uses locality only.
+
+## Amendment 2026-12-19: Appendix A2 and B11 (after the phase 2 Charlotte dev result)
+
+Disclosure. This amendment was written after the phase 2 Charlotte dev result was seen (`eval/E2E_DEV_RESULT_PHASE2.md`, tag `e2e-phase2-recorded`: G1 to G3 pass, G4, G5 and G6 fail). That result stands as recorded. Every change below is post-hoc and is reported as such wherever a phase 2 result appears. The reason for each change is the written definition, not a gate number: the labeler found the Appendix A wording unclear ("independent", "storefront"), the definition was restated by Marvin on 2026-12-19, and B6(b) and B8 were found to contradict it. No gate (B9) is changed.
+
+Standing rules for this build. (1) A rule changes only when it contradicts the written definition. Thin or stale public data is recorded as a limit and is never tuned around; a change whose only reason is to make a gate pass is not made. (2) One cycle: under this amendment the Charlotte dev frame is rerun and rescored once. That result is recorded as measured, and phase 2 then closes whatever the gates show.
+
+### Appendix A2. Fit definition, restated (supersedes Appendix A)
+
+A lead is qualified only if it passes all four tests. It is not qualified if it clearly fails one. It is unsure when a test cannot be decided from public evidence. Tests are checked in this order; the first failure is the reason code. Reason codes are unchanged.
+
+1. Barbershop (NOT_BARBERSHOP): the business is a barbershop. Hair salons fail (a place that also offers women's styling or color is a salon), as do barber schools, supply stores and businesses named after a person called Barber.
+2. Own space (NO_STOREFRONT): the shop works from its own space for walk-in or booked customers, which it may own, lease or rent: a street front, a plaza or strip-center unit (a suite number is fine), or a space inside a host business such as a big-box store. A room in a salon-suite building, a home or a vehicle is not its own space.
+3. A shop, not a chain (NOT_INDEPENDENT): the business is a shop, not a single barber listed as the business (a booth renter, or a "Name @ Shop" listing). Its owner has 1 or 2 locations; each location is its own lead. An owner with 3 or more locations, a franchise location or a national chain location is a chain and fails.
+4. Operating (NOT_OPERATING): open at the listed address now. Proof dated within the last 12 months from any of: a Google review; a booking-platform page (such as Booksy, StyleSeat or Square Appointments) showing a review or open booking slots; a post on its own site; a social post. If its own pages show it moved, it is not operating at the listed address.
+
+The same evidence list applies to L1 (section 5). The evidence type recorded for L1 may be "booking platform".
+
+Edge cases: two locations under one owner: each qualified on its own. Three or more locations: not qualified, NOT_INDEPENDENT. Salon suite: not qualified, NO_STOREFRONT. Inside a big-box store as a separate business: qualified. Single barber or "@" listing: not qualified, NOT_INDEPENDENT. Two records at one address for one shop: neither counts, DUPLICATE_ADDRESS. "Barber" in the name but not a barbershop: not qualified, NOT_BARBERSHOP. Unsure: reason code UNSURE plus the test that could not be decided.
+
+Legal registration is the intent behind "a real barbershop"; no registration check is made, and this is a stated limit.
+
+### B11. One lead per location (amends B2, B5, B6 and B8)
+
+B11(a), dedupe. A B6(b) link (shared E.164 phone or shared root domain, name score as B6(b) requires) is made only when the two records have the same address key and their street numbers are equal or one is empty. Records with different address keys, with no address key, or with differing street numbers are never linked under B6(b), whatever their phone, domain or name score: each location is its own lead. This replaces "whatever their street numbers" in B6(b) and the last sentence of B5. The no-number rule and the clique rule are unchanged. Two records on one address key whose street numbers differ, and that share a phone or root domain with the name score B6(b) requires, are not merged; they join the numbers-differ sets, so the G6 review covers them.
+
+B11(b), option C matching. B2(a) and B2(b) match a find to an Overture lead only when both have the same address key and their street numbers are equal or one is empty, or when the find has no address key (its site gave no street or no ZIP). Otherwise the find is not matched under B2(a) or B2(b). A find that meets no B2 rule is written as its own lead. B2(c) and the ambiguity rule are unchanged.
+
+B11(c), intake. The B8 shared-domain rule becomes: root domain at 3 or more distinct locations in the frame -> NOT_INDEPENDENT (was 4 or more frame records), matching Appendix A2 test 3. A location is an address key plus a street number, so duplicate records of one location count once. A record with no address key adds no location, and a record with no street number adds none when another record with that domain has the same address key. Shared platforms stay excluded as before. The separate limit in B2(b) and B6(b), a domain on 3 or more frame records never links two records, still counts records and is unchanged.
+
+B11(d), Charlotte relabel. L2 is rechecked under Appendix A2 on all 45 rows, so the whole sample uses one definition. L1 is relabeled only on the rows labeled L1 unsure in the frozen worksheet; every other row keeps its frozen L1 label. This pass is not blind: the phase 2 result, including which rules skipped qualified leads, had been seen. The version 2 result says so and gives the number of L1 and L2 labels that changed. The relabeled worksheet is frozen as a new file (version 2) with its own hash; the version 1 worksheet and FREEZE.txt are kept unchanged. Labels known to be wrong in version 1 before this amendment are disclosed with the version 2 result: one L1 unsure row is a closure at another address (L1 no), one has recent own-site and Google reviews (L1 yes), one is a single barber (L2 not qualified, NOT_INDEPENDENT).
 
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
