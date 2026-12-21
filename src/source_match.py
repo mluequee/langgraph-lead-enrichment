@@ -1,4 +1,5 @@
-"""Phase 2 matching keys and rules for sourced leads (Appendix B, rules B2 and B4 to B7).
+"""Phase 2 matching keys and rules for sourced leads (Appendix B, rules B2 and B4 to B7, as amended by B11 on
+2026-12-19: one lead per location).
 
 Pure functions, no I/O, no network. Two parts:
 
@@ -8,20 +9,26 @@ Pure functions, no I/O, no network. Two parts:
    not an import (plan decision 2).
 2. The phase 2 rules:
    - B4 venue-first parsing (`parse_street`), B5 address key and street number (`addr_key`, `make_record`).
-   - B2 option C matching against Overture leads (`option_c_rules`, `match_option_c`).
+   - B2 option C matching against Overture leads (`option_c_rules`, `match_option_c`). B11(b): a phone or root domain
+     matches only at the same location (`same_location`), or when the find has no address key.
    - B6 address-level dedupe with group formation by direct pairs only (`dedupe`), the no-number rule, the
-     "same street and ZIP, numbers differ" sets and the "linked but not a clique" sets.
+     "same street and ZIP, numbers differ" sets and the "linked but not a clique" sets. B11(a): a phone or root domain
+     links two records only at the same location; records at different addresses, with no address key, or with
+     differing street numbers are never linked.
+   - B11(c) locations per root domain (`domain_location_counts`), the input of intake's shared-domain rule.
    - B7: a shared phone, domain or address never confirms on its own; every rule also needs name agreement.
 
 Rulings of 2026-12-10 applied here (to be written into Appendix B before it is committed):
-   R2  A record joins a "numbers differ" set only if it scores >= 90 by name against another member; one set per
-       address key; a blocked no-number record is included.
+   R2  A record joins a "numbers differ" set only if it scores >= 90 by name against another member, or (B11(a)) it
+       shares a phone or root-domain link with another member at the name score B6(b) requires; one set per address
+       key; a blocked no-number record is included.
    R3  The (a)-only links of a blocked no-number record are dropped first. A connected set of records becomes a group
        only if every pair in it meets (a) or (b) directly; otherwise no group forms and the set is counted as
        "linked but not a clique".
    R4  The unstripped-name fallback applies to B2 and B6. When it is used and the evidence is address only, both
        street numbers must be present and equal.
-   R5  A root domain on 3 or more frame records never links two records, in B6(b) as in B2(b).
+   R5  A root domain on 3 or more frame records never links two records, in B6(b) as in B2(b). This limit counts
+       records; intake's shared-domain rule counts locations (B11(c)).
    R6  When the unstripped-name fallback is used, every B2 and B6 rule needs a name score of 90 or more, the phone-
        and domain-backed ones included; 60 applies only to the generic-stripped comparison.
 
@@ -244,12 +251,29 @@ def make_record(key, name, phones=(), websites=(), freeform="", postcode=""):
 
 
 def domain_record_counts(records):
-    """Counter {registered domain: number of records carrying it}, each domain counted once per record. The one
-    counting rule for B2(b)/B6(b) (frame_shared_domains, limit 3) and intake's stored domain_frame_count (e2e_db;
-    B8 skips at 4 in source_intake). Thresholds stay with their callers."""
+    """Counter {registered domain: number of records carrying it}, each domain counted once per record. The counting
+    rule of the B2(b)/B6(b) linking limit (frame_shared_domains, limit 3). Intake's shared-domain rule counts
+    locations, not records: domain_location_counts (B11(c))."""
     c = Counter()
     for r in records:
         c.update(frozenset(r["domains"]))
+    return c
+
+
+def domain_location_counts(records):
+    """B11(c). Counter {registered domain: number of distinct locations carrying it}. A location is an address key plus
+    a street number, so duplicate records of one location count once. A record with no address key adds none; a record
+    with no street number adds none when a numbered record with that domain has the same address key (two no-number
+    records alone on one key are one location: ruling of 2026-12-20). The input of intake's shared-domain rule
+    (e2e_db.domain_frame_count); the threshold is intake's."""
+    numbers = defaultdict(set)                                 # (domain, address key) -> street numbers ('' for none)
+    for r in records:
+        if r["addr_key"]:
+            for d in frozenset(r["domains"]):
+                numbers[(d, r["addr_key"])].add(r["number"] or "")
+    c = Counter()
+    for (d, _), nums in numbers.items():
+        c[d] += len(nums - {""}) or 1
     return c
 
 
@@ -272,16 +296,26 @@ def links(r1, r2, shared=frozenset()):
     return out
 
 
+def same_location(r1, r2):
+    """B11(a)(b). True when both records have the same address key and their street numbers are equal or one is empty.
+    False when either has no address key."""
+    n1, n2 = r1["number"], r2["number"]
+    return bool(r1["addr_key"]) and r1["addr_key"] == r2["addr_key"] and (n1 == n2 or not n1 or not n2)
+
+
 # ------------------------------------------------------------------ B2: option C find vs Overture leads
 
 def option_c_rules(find, ov, shared=frozenset()):
-    """Which of B2 (a), (b), (c) a find meets against one Overture record, as a tuple of letters."""
+    """Which of B2 (a), (b), (c) a find meets against one Overture record, as a tuple of letters. B11(b): (a) and (b)
+    also need the same location, or a find with no address key (its site gave no street or no ZIP). An Overture record
+    with no address key is never matched by (a) or (b) to a find that has one."""
     score, fallback = compare_names(find["name"], ov["name"])
     lk = links(find, ov, shared)
+    place_ok = not find["addr_key"] or same_location(find, ov)
     met = []
-    if "phone" in lk and score >= key_min(fallback):
+    if "phone" in lk and place_ok and score >= key_min(fallback):
         met.append("a")
-    if "domain" in lk and score >= key_min(fallback):
+    if "domain" in lk and place_ok and score >= key_min(fallback):
         met.append("b")
     # (c) already needs both numbers present and equal, so R4's fallback condition adds nothing here.
     if (find["addr_key"] and find["addr_key"] == ov["addr_key"]
@@ -316,7 +350,9 @@ def match_option_c(find, overture_records, shared_domains=None, held=frozenset()
 # ------------------------------------------------------------------ B6: address-level dedupe
 
 def dedupe_pair(r1, r2, shared=frozenset()):
-    """B6 for one pair: {'score', 'fallback', 'links', 'a', 'b', 'numbers_differ'}."""
+    """B6 for one pair: {'score', 'fallback', 'links', 'a', 'b', 'numbers_differ', 'numbers_differ_set'}. B11(a): 'b'
+    also needs the same location. 'numbers_differ_set': same address key, differing non-empty numbers, and either a name
+    score >= 90 (R2) or a phone or root-domain link at the name score (b) requires; such a pair is never merged."""
     score, fallback = compare_names(r1["name"], r2["name"])
     lk = links(r1, r2, shared)
     n1, n2 = r1["number"], r2["number"]
@@ -325,13 +361,16 @@ def dedupe_pair(r1, r2, shared=frozenset()):
     else:
         numbers_ok = n1 == n2 or not n1 or not n2              # B5: equal or one empty
     same_key = bool(r1["addr_key"]) and r1["addr_key"] == r2["addr_key"]
+    linked = bool(lk) and score >= key_min(fallback)             # R6
+    numbers_differ = bool(n1 and n2 and n1 != n2)
     return {
         "score": score,
         "fallback": fallback,
         "links": lk,
         "a": same_key and numbers_ok and score >= NAME_ADDR_MIN,
-        "b": bool(lk) and score >= key_min(fallback),            # R6
-        "numbers_differ": bool(n1 and n2 and n1 != n2),
+        "b": linked and same_location(r1, r2),                   # B11(a)
+        "numbers_differ": numbers_differ,
+        "numbers_differ_set": same_key and numbers_differ and (score >= NAME_ADDR_MIN or linked),
     }
 
 
@@ -346,7 +385,7 @@ def dedupe(records, shared_domains=None):
     Returns:
       groups               sorted lists of keys; each member is DUPLICATE_ADDRESS (intake skips all)
       group_of             {key: group_id}
-      numbers_differ_sets  one sorted key list per address key (R2), blocked no-number records included
+      numbers_differ_sets  one sorted key list per address key (R2, B11(a)), blocked no-number records included
       not_clique_sets      connected sets that are not cliques (R3): no group, every record stays a lead
       blocked_no_number    keys of no-number records blocked by the no-number rule
       pairs                {(k1, k2): dedupe_pair(...)} for every candidate pair (same address key, phone or domain)
@@ -358,7 +397,8 @@ def dedupe(records, shared_domains=None):
         by_key[r["key"]] = r
     shared = frame_shared_domains(records) if shared_domains is None else frozenset(shared_domains)
 
-    # Candidate pairs: only records sharing an address key, a phone or a key domain can meet (a) or (b).
+    # Candidate pairs: records sharing an address key, a phone or a key domain. Only an address-key pair can meet (a) or
+    # (b) (B11(a)); the others are kept in `pairs` so a caller can see what they share.
     buckets = defaultdict(set)
     for k, r in by_key.items():
         if r["addr_key"]:
@@ -423,14 +463,13 @@ def dedupe(records, shared_domains=None):
     not_clique.sort()
     group_of = {k: group_id(g) for g in groups for k in g}
 
-    # "Same street and ZIP, numbers differ" sets (B6, R2): per address key, pairs with different non-empty numbers,
-    # name score >= 90 and no phone or domain link; plus blocked no-number records there and their numbered partners.
+    # "Same street and ZIP, numbers differ" sets (B6, R2, B11(a)): per address key, pairs with different non-empty
+    # numbers and either a name score >= 90 or a phone or domain link at the (b) name score (dedupe_pair's
+    # 'numbers_differ_set'); plus blocked no-number records there and their numbered partners.
     per_key = defaultdict(set)
     for (k1, k2), pr in pairs.items():
-        r1 = by_key[k1]
-        if (r1["addr_key"] and r1["addr_key"] == by_key[k2]["addr_key"] and pr["numbers_differ"]
-                and pr["score"] >= NAME_ADDR_MIN and not pr["links"]):
-            per_key[r1["addr_key"]].update((k1, k2))
+        if pr["numbers_differ_set"]:
+            per_key[by_key[k1]["addr_key"]].update((k1, k2))
     for k in blocked:
         ak = by_key[k]["addr_key"]
         per_key[ak].add(k)

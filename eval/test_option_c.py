@@ -1,6 +1,6 @@
 """Free checks for phase 2 option C: src/source_option_c.py (interfaces, fakes, own-site parser, run_option_c into the
-e2e database) and the area frame union as option C uses it (protocol Appendix B1 to B3, B6, B7, section 11; plan
-section 9 cases 11 to 14).
+e2e database) and the area frame union as option C uses it (protocol Appendix B1 to B3, B6, B7, B11, section 11; plan
+section 9 cases 11 to 14, case 14 with its B11(b) outcome).
 
     python eval/test_option_c.py
 
@@ -414,7 +414,7 @@ def sc_plan_cases(M):
     R = []
     ov = raw("oc-base", N_BASE, "100 Example Ave", phones=[P_BASE])
     cases = {11: ("100 Example Ave", (), "c"), 12: ("104 Example Ave", (), None), 13: ("Example Ave", (), None),
-             14: ("104 Example Ave", (P_BASE,), "a")}
+             14: ("104 Example Ave", (P_BASE,), None)}       # B11(b): a shared phone does not cross locations
     for case, (street, phones, how) in cases.items():
         conn = fresh(M, [ov])
         p, url = pid(100 + case), site(f"c{case}")
@@ -426,7 +426,7 @@ def sc_plan_cases(M):
                       and col(conn, "ovt:oc-base", "oc_match") == "matched"))
         else:
             # Case 13's lead has no street number on the same address key with the same name: B6(a) (numbers equal
-            # or one empty) groups it with the Overture lead. Cases 12's numbers differ: no group.
+            # or one empty) groups it with the Overture lead. Cases 12 and 14: the numbers differ, no group (B11(a)).
             group = M.sm.group_id(["gpl:" + p, "ovt:oc-base"]) if case == 13 else None
             R.append((f"case {case}: not matched; written as a gpl: lead with oc_match none and its Place ID",
                       counts["none"] == 1 and counts["matched"] == 0 and counts["leads_written"] == 1
@@ -444,12 +444,33 @@ def sc_plan_cases(M):
     return R
 
 
+def sc_b11_location(M):
+    """B11(b) end to end: a find sharing the phone of one Overture lead at 100 Example Ave, by what its site gives."""
+    R = []
+    for n, (label, page_args, want) in enumerate([
+            ("same street, no number on the site", {"street": "Example Ave"}, "matched"),
+            ("no street on the site", {}, "matched"),
+            ("another street but no ZIP on the site", {"street": "900 Sample St", "postal": None}, "matched"),
+            ("another number on the street", {"street": "104 Example Ave"}, "none"),
+            ("another street", {"street": "100 Sample St"}, "none"),
+            ("the same street in another ZIP", {"street": "100 Example Ave", "postal": "28298"}, "none")]):
+        conn = fresh(M, [raw("oc-base", N_BASE, "100 Example Ave", phones=[P_BASE])])
+        p, url = pid(150 + n), site(f"loc{n}")
+        counts, _ = run_oc(M, conn, [hit(p, url)], {url: pg(url, ld_page(N_BASE, phones=[P_BASE], **page_args))})
+        if want == "matched":
+            ok = new_links(conn) == [(p, "ovt:oc-base", "a")] and gpl(conn) == {}
+        else:
+            ok = new_links(conn) == [] and gpl(conn) == {"gpl:" + p: (p, "none", None)}
+        R.append((f"B11(b): same phone and name, {label} -> {want}", counts[want] == 1 and ok))
+    return R
+
+
 def sc_b2_rules(M):
     R = []
     # (b) by root domain
     conn = fresh(M, [raw("oc-dom", N_DOM, "200 Sample St", websites=[D_DOM])])
     url = "https://www.throlquistbarbers.com/home"
-    counts, _ = run_oc(M, conn, [hit(pid(201), url)], {url: pg(url, ld_page(N_DOM, "900 Sample St"))})
+    counts, _ = run_oc(M, conn, [hit(pid(201), url)], {url: pg(url, ld_page(N_DOM, "Sample St"))})
     R.append(("B2(b): same root domain (www and path differ), name agrees -> matched by (b) only",
               counts["matched_b"] == 1 and counts["matched"] == 1 and new_links(conn) == [(pid(201), "ovt:oc-dom", "b")]
               and gpl(conn) == {}))
@@ -458,14 +479,14 @@ def sc_b2_rules(M):
     url = "https://www.plovandrygroup.com/"
     for n_rec, want in ((3, "none"), (2, "matched")):
         conn = fresh(M, sh[:n_rec])
-        counts, _ = run_oc(M, conn, [hit(pid(210 + n_rec), url)], {url: pg(url, ld_page(N_SH[0], "990 Sample St"))})
+        counts, _ = run_oc(M, conn, [hit(pid(210 + n_rec), url)], {url: pg(url, ld_page(N_SH[0]))})
         R.append((f"B2(b): domain on {n_rec} frame records -> {want}", counts[want] == 1
                   and (gpl(conn) != {} if want == "none" else new_links(conn) == [(pid(210 + n_rec), "ovt:oc-sh0", "b")])))
     # B7: phone only, name below 60
     conn = fresh(M, [raw("oc-base", N_BASE, "100 Example Ave", phones=[P_BASE])])
     url = site("low")
     sc_low, fb_low = M.sm.compare_names(N_LOW, N_BASE)
-    counts, _ = run_oc(M, conn, [hit(pid(220), url)], {url: pg(url, ld_page(N_LOW, "500 Sample St", [P_BASE]))})
+    counts, _ = run_oc(M, conn, [hit(pid(220), url)], {url: pg(url, ld_page(N_LOW, "100 Example Ave", [P_BASE]))})
     R.append((f"B7: same phone, name score below 60 ({sc_low:.0f}) -> not matched, written with oc_match none",
               sc_low < 60 and not fb_low and counts["none"] == 1 and new_links(conn) == []))
     # R6: generic-only names use the unstripped fallback and need 90, for phone and for domain
@@ -473,22 +494,22 @@ def sc_b2_rules(M):
     R.append((f"R6: the pair uses the fallback and scores 60-89 ({sc_gen:.0f})", fb_gen and 60 <= sc_gen < 90))
     conn = fresh(M, [raw("oc-gen", GEN_OV, "300 Sample St", phones=[P_GEN])])
     url = site("genp")
-    counts, _ = run_oc(M, conn, [hit(pid(230), url)], {url: pg(url, ld_page(GEN_FIND, "310 Sample St", [P_GEN]))})
+    counts, _ = run_oc(M, conn, [hit(pid(230), url)], {url: pg(url, ld_page(GEN_FIND, "300 Sample St", [P_GEN]))})
     R.append(("R6: same phone, fallback score 60-89 -> not matched", counts["none"] == 1 and new_links(conn) == []))
     conn = fresh(M, [raw("oc-gen", GEN_OV, "300 Sample St", websites=[D_GEN])])
     url = "https://www.kelvorlounge.com/"
-    counts, _ = run_oc(M, conn, [hit(pid(231), url)], {url: pg(url, ld_page(GEN_FIND, "310 Sample St"))})
+    counts, _ = run_oc(M, conn, [hit(pid(231), url)], {url: pg(url, ld_page(GEN_FIND, "300 Sample St"))})
     R.append(("R6: same root domain, fallback score 60-89 -> not matched", counts["none"] == 1 and new_links(conn) == []))
     conn = fresh(M, [raw("oc-gen", GEN_OV, "300 Sample St", phones=[P_GEN])])
     url = site("genq")
-    counts, _ = run_oc(M, conn, [hit(pid(232), url)], {url: pg(url, ld_page(GEN_OV, "310 Sample St", [P_GEN]))})
+    counts, _ = run_oc(M, conn, [hit(pid(232), url)], {url: pg(url, ld_page(GEN_OV, "Sample St", [P_GEN]))})
     R.append(("R6 control: same phone, fallback score 100 -> matched by (a)",
               counts["matched_a"] == 1 and new_links(conn) == [(pid(232), "ovt:oc-gen", "a")]))
-    # ambiguity: two Overture leads qualify
+    # ambiguity: two Overture leads qualify (the site gives no street, so B11(b) does not separate them)
     conn = fresh(M, [raw("oc-amb1", N_AMB, "400 Sample St", phones=[P_AMB]),
                      raw("oc-amb2", N_AMB, "410 Sample St", phones=[P_AMB])])
     url = site("amb")
-    counts, _ = run_oc(M, conn, [hit(pid(240), url)], {url: pg(url, ld_page(N_AMB, "420 Sample St", [P_AMB]))})
+    counts, _ = run_oc(M, conn, [hit(pid(240), url)], {url: pg(url, ld_page(N_AMB, phones=[P_AMB]))})
     R.append(("ambiguity: two Overture leads qualify -> ambiguous, own gpl: lead, no link",
               counts["ambiguous"] == 1 and counts["leads_written"] == 1 and new_links(conn) == []
               and gpl(conn).get("gpl:" + pid(240), (None, None))[1] == "ambiguous"))
@@ -626,7 +647,7 @@ def sc_google_rule(M):
     hits = [hit(pid(501), u["gm"]), hit(pid(502), u["ga"]), hit(pid(503), u["gn"]), hit(pid(504), u["gu"]),
             hit(pid(505)), hit(pid(506), "https://www.facebook.com/vexmorlinshop"), hit(pid(503), u["gn"])]
     pages = {u["gm"]: pg(u["gm"], ld_page(N_BASE, "100 Example Ave")),
-             u["ga"]: pg(u["ga"], ld_page(N_AMB, "420 Sample St", [P_AMB])),
+             u["ga"]: pg(u["ga"], ld_page(N_AMB, phones=[P_AMB])),
              u["gn"]: pg(u["gn"], ld_page(N_UNION, "700 Sample St", [P_U1]))}
     counts, _ = run_oc(M, conn, hits, pages)
     R.append(("Google rule: the run had every outcome (matched, ambiguous, none, unreadable, no website, repeat)",
@@ -721,7 +742,7 @@ def sc_frame_union(M):
            raw("oc-u2", N_SH[2], "810 Sample St", websites=[D_UNION + "b"]),
            raw("oc-dup", N_DUP, "300 Harbor Rd", phones=[P_DUP]),
            raw("oc-ch1", N_CHAIN, "10 Alder Ln", phones=[P_CH1]),
-           raw("oc-ch2", N_CHAIN, "20 Birch Ln", phones=[P_CH2], websites=[D_CHAIN])]
+           raw("oc-ch2", N_CHAIN, "20 Alder Ln", phones=[P_CH2], websites=[D_CHAIN])]
     conn = fresh(M, ovs, prelinks=[(pid(800), "ovt:oc-dup"), (pid(801), "ovt:oc-ch1")])
     ovt_keys = M.db.frame_keys(conn, OVT_RUN)
     R.append(("no option_c run: the union frame is the overture frame (same keys)",
@@ -736,7 +757,8 @@ def sc_frame_union(M):
     pages = {ud: pg(D_UNION, ld_page(N_UNION, "820 Sample St")),
              ug1: pg(ug1, ld_page(N_DUP, "300 Harbor Road", [P_DUP2])),
              ug2: pg(ug2, ld_page(N_DUP, "304 Harbor Rd", [P_DUP3])),
-             uch: pg(uch, ld_page(N_CHAIN, "30 Cedar Ln", [P_CH1]))}
+             # no number: linked to ch1 by phone and to ch2 by domain, whose own numbers differ
+             uch: pg(uch, ld_page(N_CHAIN, "Alder Ln", [P_CH1]))}
     counts, _ = run_oc(M, conn, hits, pages)
     kd, kg1, kg2, kch = ("gpl:" + pid(n) for n in (811, 812, 813, 814))
     R.append(("union run: 4 gpl: leads written (none, ambiguous via a held lead, none, ambiguous via two leads)",
@@ -775,7 +797,7 @@ def sc_frame_union(M):
     return R
 
 
-SCENARIOS = [sc_plan_cases, sc_b2_rules, sc_b3, sc_provenance, sc_google_rule, sc_idempotency, sc_frame_union]
+SCENARIOS = [sc_plan_cases, sc_b11_location, sc_b2_rules, sc_b3, sc_provenance, sc_google_rule, sc_idempotency, sc_frame_union]
 
 
 def run_scenarios(M):
@@ -998,8 +1020,13 @@ MUTATIONS = [
     ("union replaced by Overture-only frame in domain_frame_count", "db",
      'frame = set(union_frame_keys(conn, row["area"]))',
      'frame = set(frame_keys(conn, latest_overture_run_id(conn, row["area"])))', 1),
-    ("fallback R6 threshold 90 -> 60 for phone matches", "sm", 'if "phone" in lk and score >= key_min(fallback):',
-     'if "phone" in lk and score >= NAME_KEY_MIN:', 1),
+    ("fallback R6 threshold 90 -> 60 for phone matches", "sm",
+     'if "phone" in lk and place_ok and score >= key_min(fallback):',
+     'if "phone" in lk and place_ok and score >= NAME_KEY_MIN:', 1),
+    ("B11(b) location condition removed", "sm", 'place_ok = not find["addr_key"] or same_location(find, ov)',
+     'place_ok = True', 1),
+    ("B11(b) a find with no address key no longer matches", "sm",
+     'place_ok = not find["addr_key"] or same_location(find, ov)', 'place_ok = same_location(find, ov)', 1),
 ]
 _SOURCES = {"oc": OC_SRC, "db": DB_SRC, "sm": SM_SRC}
 _FILES = {"oc": "source_option_c.py", "db": "e2e_db.py", "sm": "source_match.py"}

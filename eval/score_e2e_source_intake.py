@@ -261,9 +261,23 @@ def tri(c, values):
     return "/".join(str(c[v]) for v in values)
 
 
-def print_report(area_name, graph_run_id, sources, s, gates, g1, g2, g3, g6_missed):
+def worksheet_lines(fr):
+    """The worksheet scored, from its FREEZE file: first 12 hex of its sha256 and, for a version 2 freeze, the label
+    changes and the B11(d) notice."""
+    lines = [f"worksheet file sha256 {fr['worksheet_sha256'][:12]}"]
+    if "l1_changed" in fr and "l2_changed" in fr:
+        if not (fr["l1_changed"].isdigit() and fr["l2_changed"].isdigit()):
+            raise Stop("the FREEZE file holds a label-change count that is not a number.")
+        lines.append(f"labels changed from version 1: L1 {fr['l1_changed']}   L2 {fr['l2_changed']}   "
+                     "post-hoc, not blind (B11(d))")
+    return lines
+
+
+def print_report(area_name, graph_run_id, sources, s, gates, g1, g2, g3, g6_missed, ws_lines):
     print(f"area {area_name}   graph run {graph_run_id}")
     print("hashes: worksheet, sample.json and frame match FREEZE.txt and sample.json")
+    for line in ws_lines:
+        print(line)
     print(f"frame: {sum(sources.values())} leads   " + "   ".join(f"{k} {v}" for k, v in sorted(sources.items())))
     print(f"sample: {s['n']} leads")
     print(f"L1: yes {s['l1']['yes']}   no {s['l1']['no']}   unsure {s['l1']['unsure']}")
@@ -365,6 +379,7 @@ def main(argv=None):
         fr, ws_bytes = read_inputs(a.freeze_file or os.path.join(folder, ec.FREEZE_FILE),
                                    a.worksheet or os.path.join(folder, ec.WORKSHEET_FILE),
                                    a.sample or os.path.join(folder, ec.SAMPLE_FILE))         # (a)
+        ws_lines = worksheet_lines(fr)
         conn = ec.open_db_ro(a.db or ec.default_db(a.area))
         sample, frame = check_sample(fr, a.sample or os.path.join(folder, ec.SAMPLE_FILE), conn, a.area)   # (b)
         keys = sample["keys"]
@@ -397,7 +412,7 @@ def main(argv=None):
     gates = {"G1": "PASS" if g1["pass"] else "FAIL", "G2": "PASS" if g2["equal"] else "FAIL",
              "G3": "PASS" if g3 == 0 else "FAIL", "G4": "PASS" if s["g4"]["pass"] else "FAIL",
              "G5": "PASS" if s["g5"]["pass"] else "FAIL", "G6": g6_status, "G7": "by test"}
-    print_report(a.area, a.graph_run, sources, s, gates, g1, g2, g3, g6_missed)
+    print_report(a.area, a.graph_run, sources, s, gates, g1, g2, g3, g6_missed, ws_lines)
     failed = [g for g, v in gates.items() if v == "FAIL"]
     not_computed = [f"{g} {v}" for g, v in gates.items() if v not in ("PASS", "FAIL")]
     summary = {"area": a.area, "graph_run": a.graph_run, "frame_sha256": e2e_db.frame_sha256(frame),

@@ -1,5 +1,5 @@
 """Build the Charlotte dev L1/L2 labeling worksheet from sample.json and the e2e database (protocol section 5;
-Appendix A). Console: counts and hashes only.
+Appendix A2). Console: counts and hashes only.
 
     python eval/make_e2e_worksheet.py --area charlotte_dev
 
@@ -42,16 +42,34 @@ LEAD_SQL = "SELECT source, place_id FROM leads WHERE lead_key = ?"
 
 INSTRUCTIONS = [
     ("Charlotte dev sample: L1 and L2 labels", None),
-    ("Rules: eval/E2E_PROTOCOL.md section 5 and Appendix A are the authority; this is the short version.", None),
+    ("Rules: eval/E2E_PROTOCOL.md section 5 and Appendix A2 are the authority; this is the short version.", None),
     ("", None),
-    ("L1 operating", "yes / no / unsure. Operating now at the listed location. Evidence: its own site or social posts "
-                     "within 12 months, a current listing with recent reviews, a sign photo."),
-    ("L1 evidence type", "Required for yes and no: say which kind of evidence decided it."),
-    ("L2 qualified", "qualified / not qualified / unsure. Apply Appendix A as written; tests in order "
-                     "(barbershop, storefront, independent, operating); the first failure is the reason code."),
+    ("L1 operating", "yes / no / unsure. Is the business open now at the listed address? One piece of proof dated within "
+                     "the last 12 months is enough: a Google review; a booking-platform page (such as Booksy, StyleSeat "
+                     "or Square Appointments) showing a review or open booking slots; a post on its own site; a social "
+                     "post. If its own pages show it moved, the answer is no."),
+    ("L1 evidence type", "Required for yes and no: write which kind of evidence decided it. For yes: Google review, "
+                         "booking platform, own site post or social post. For no: what showed it closed or moved."),
+    ("L2 qualified", "qualified / not qualified / unsure. Go through the four tests below in order. qualified: it passes "
+                     "all four. not qualified: it clearly fails one; the first failure gives the reason code. unsure: a "
+                     "test cannot be decided from public evidence. Do not guess."),
+    ("Test 1: barbershop", "Is it a barbershop? Not a hair salon (a place that also offers women's styling or color is a "
+                           "salon), a barber school, a supply store, or a business named after a person called Barber. "
+                           "Fails: NOT_BARBERSHOP."),
+    ("Test 2: own space", "Does it work from its own space for walk-in or booked customers? The shop may own, lease or "
+                          "rent it. A street front, a plaza or strip-center unit (a suite number is fine) and a space "
+                          "inside a big-box store all count. A room in a salon-suite building, a home or a vehicle does "
+                          "not. Fails: NO_STOREFRONT."),
+    ("Test 3: a shop, not a chain", "Is the business a shop, not a single barber (a booth renter, or a 'Name @ Shop' "
+                                    "listing)? Its owner may have 1 or 2 locations, and each location is its own lead. "
+                                    "An owner with 3 or more locations, a franchise or a national chain is a chain. "
+                                    "Fails: NOT_INDEPENDENT."),
+    ("Test 4: operating", "Is it open at the listed address now? Same proof as L1. Fails: NOT_OPERATING."),
+    ("Two records, one shop", "Two records at one address for one shop: neither counts. not qualified, "
+                              "DUPLICATE_ADDRESS."),
     ("L2 reason code", "qualified: leave empty. not qualified: one of NOT_BARBERSHOP, NO_STOREFRONT, NOT_INDEPENDENT, "
                        "NOT_OPERATING, DUPLICATE_ADDRESS. unsure: UNSURE."),
-    ("L2 undecided test", "For unsure only: the Appendix A test that could not be decided from public evidence."),
+    ("L2 undecided test", "For unsure only: which of the four tests could not be decided from public evidence."),
     ("notes", "Anything else."),
     ("", None),
     ("FREEZE", "When every row is done, run eval/e2e_freeze.py --check, then --freeze. Any later change breaks "

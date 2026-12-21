@@ -12,10 +12,11 @@ are the real writer's):
   deny            denylisted Place ID (a link)     INTAKE_DENYLIST
   closed          permanently_closed               INTAKE_CLOSED
   brand           brand name present               INTAKE_BRAND
-  sh1..sh4        one root domain on 4 records     INTAKE_SHARED_DOMAIN
+  sh1..sh4        one root domain at 4 locations   INTAKE_SHARED_DOMAIN (B11(c): 3 or more)
   dup1, dup2      one B6 group (same street, same number)          INTAKE_DUPLICATE_ADDRESS
   nd1, nd2        a numbers-differ set (same street, numbers differ, no phone or domain link)   kept
-  ncA, ncB, ncC   a linked-but-not-a-clique set (A-B share a phone, B-C share an address)       kept
+  ncA, ncB, ncC   a linked-but-not-a-clique set at one location (B11(a): nothing links across locations): A-B share a
+                  phone with names scoring 60-89, B-C have the same name, A-C have neither      kept
 """
 import os
 import sys
@@ -39,7 +40,8 @@ DENY = sorted(intake.PLACE_ID_DENYLIST)[0]         # a real entry of the frozen 
 
 # Coined words (0 tracked files each, checked with git grep -c before use).
 W = ["Vexmorandi", "Trulpeskow", "Ombrazique", "Glistrovant", "Kervolund", "Snappelquor", "Druvessant", "Yomblarix",
-     "Fezzitrane", "Wirrolanth", "Belquistor", "Zunnafrel", "Crovimbre", "Hastelquin", "Pobrintask", "Quillavorne"]
+     "Fezzitrane", "Wirrolanth", "Belquistor", "Zunnafrel", "Crovimbre", "Hastelquin", "Pobrintask", "Quillavorne",
+     "Corvandrix", "Lumbretosk"]
 PLANTED = f"{W[0]} Barber"                        # checked against every captured output
 
 NESTED_COLUMNS = (
@@ -69,9 +71,9 @@ SPEC = {
     "dup2": ("sc-dup2", f"{W[9]} Barbershop", "300 Harbor Road", "+17045550722", None, "open", None, "NC"),
     "nd1": ("sc-nd1", f"{W[10]} Barbers", "400 Kestrel Rd", "+17045550731", None, "open", None, "NC"),
     "nd2": ("sc-nd2", f"{W[10]} Barbers", "402 Kestrel Rd", "+17045550732", None, "open", None, "NC"),
-    "ncA": ("sc-nca", f"{W[11]} Barber", "500 Wren Rd", "+17045550741", None, "open", None, "NC"),
-    "ncB": ("sc-ncb", f"{W[11]} Barber", "600 Osprey Rd", "+17045550741", None, "open", None, "NC"),
-    "ncC": ("sc-ncc", f"{W[11]} Barber", "600 Osprey Rd", "+17045550742", None, "open", None, "SOUTHCAROLINA"),
+    "ncA": ("sc-nca", f"{W[11]} {W[16]} Barber", "600 Osprey Rd", "+17045550741", None, "open", None, "NC"),
+    "ncB": ("sc-ncb", f"{W[11]} {W[17]} Barber", "600 Osprey Rd", "+17045550741", None, "open", None, "NC"),
+    "ncC": ("sc-ncc", f"{W[11]} {W[17]} Barber", "600 Osprey Rd", "+17045550742", None, "open", None, "SOUTHCAROLINA"),
 }
 KEY = {role: "ovt:" + s[0] for role, s in SPEC.items()}
 ROLE = {k: r for r, k in KEY.items()}

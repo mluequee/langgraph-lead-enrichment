@@ -134,6 +134,7 @@ try:
     # ======================================================================== scenario A: every gate passes
     rc, out, exc = run_scorer(*args(A, "A"))
     check("A: exit 0 (every computable gate passes; G6 pending)", exc is None and rc == 0)
+    out_a = out
     W = [
         ("frame counts by source", "frame: 18 leads   overture 18"),
         ("sample size", "sample: 14 leads"),
@@ -185,6 +186,39 @@ try:
     check("A: a second score into the same folder is refused (exit 2), nothing overwritten",
           rc == 2 and "STOP" in out and len(open(os.path.join(outA, "rows.csv"), encoding="utf-8").read()
                                              .splitlines()) == 15)
+
+    sha_a = ec.file_sha256(A["ws"])
+    check("A: prints the first 12 hex of the worksheet sha256, never the whole hash",
+          f"worksheet file sha256 {sha_a[:12]}\n" in out_a and sha_a not in out_a)
+    check("A: a version 1 FREEZE.txt gives no label-change line", "post-hoc" not in out_a and "labels changed" not in out_a)
+
+    # ======================================================================== version 2 files (B11(d))
+    ws2, fz2 = os.path.join(A["dir"], "worksheet_v2.xlsx"), os.path.join(A["dir"], "FREEZE_v2.txt")
+    wb = openpyxl.load_workbook(A["ws"])
+    for role, col, v in (("k3", "L1 operating", "yes"), ("k3", "L1 evidence type", "booking platform"),
+                         ("k2", "L2 qualified", Q), ("k2", "L2 reason code", None)):
+        wb[ec.LABEL_SHEET].cell(row=SAMPLE_ROLES.index(role) + 2, column=C[col]).value = v
+    wb.save(ws2)
+    rc, out, exc = off.captured(lambda: fz.main(["--freeze", "--area", "charlotte_dev", "--worksheet", ws2, "--sample",
+                                                 A["sample"], "--v1-worksheet", A["ws"], "--v1-freeze-file",
+                                                 A["freeze"]]))
+    check("v2 setup: FREEZE_v2.txt written", rc == 0 and os.path.isfile(fz2))
+    V2 = {**A, "ws": ws2, "freeze": fz2}
+    rc, out, exc = run_scorer(*args(V2, "A_v2"))
+    sha2 = ec.file_sha256(ws2)
+    check("v2: the scorer runs through --worksheet and --freeze-file (exit 0)", exc is None and rc == 0)
+    check("v2: prints the v2 worksheet's first 12 hex", f"worksheet file sha256 {sha2[:12]}\n" in out)
+    check("v2: prints the label changes and the notice",
+          "labels changed from version 1: L1 1   L2 1   post-hoc, not blind (B11(d))" in out)
+    check("v2: scores the v2 labels", "L1: yes 12   no 2   unsure 0" in out
+          and "L2: qualified 5   not qualified 7   unsure 2" in out)
+    rc, out, exc = run_scorer(*args({**A, "freeze": fz2}, "A_mix"))
+    check("v2: the v1 worksheet with FREEZE_v2.txt stops (exit 2)", rc == 2 and "does not match" in out)
+    bad2 = os.path.join(A["dir"], "FREEZE_v2_bad.txt")
+    with open(bad2, "w", encoding="utf-8") as f:
+        f.write(open(fz2, encoding="utf-8").read().replace("l1_changed: 1", "l1_changed: one"))
+    rc, out, exc = run_scorer(*args({**V2, "freeze": bad2}, "A_bad"))
+    check("v2: a label-change count that is not a number stops (exit 2)", rc == 2 and "STOP" in out)
 
     # ======================================================================== scenario B: G4 and G5 fail
     rc, out, exc = run_scorer(*args(B, "B"))

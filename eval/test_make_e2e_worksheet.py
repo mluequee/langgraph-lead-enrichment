@@ -106,6 +106,14 @@ try:
     check("a Google-sourced phone never appears (the cell stays empty)", body[order.index(k_gpl2)][col["phone"]] in (None, ""))
     check("hand columns are empty", all(v in (None, "") for r in body for v in r[len(ec.SOURCE_COLUMNS):]))
 
+    guide = " ".join(str(c.value) for row in wb["Instructions"].iter_rows() for c in row if c.value)
+    check("Instructions: Appendix A2, its proof list with the booking platform, own space, 1 or 2 locations, every code",
+          all(x in guide for x in ("Appendix A2", "last 12 months", "Google review", "booking platform", "own site post",
+                                   "social post", "own, lease or rent", "1 or 2 locations", "3 or more locations",
+                                   "not a single barber", *ec.REASON_CODES)))
+    check("Instructions: no Appendix A wording left (storefront test, independent test, sign photo, Appendix A alone)",
+          not any(x in guide for x in ("storefront,", "independent,", "sign photo", "Appendix A ", "Appendix A.")))
+
     cells = [str(c.value) for sh in wb.worksheets for row in sh.iter_rows() for c in row if c.value is not None]
     with zipfile.ZipFile(out) as z:
         raw = b"".join(z.read(n) for n in z.namelist()).decode("utf-8", "replace")

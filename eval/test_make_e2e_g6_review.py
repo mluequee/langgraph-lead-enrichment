@@ -110,6 +110,25 @@ try:
     check("--build stops when the latest run's review files are missing", rc == 2
           and not os.path.exists(os.path.join(SD, "y.xlsx")))
 
+    # ---- new file names beside existing ones (the B11 rerun)
+    book_before = open(BOOK, "rb").read()
+    BOOK2 = os.path.join(SD, "g6_review_v2.xlsx")
+    rc, out, exc = run(*build_args(BOOK2))
+    check("--build --file with a new name: written beside the first review, which is unchanged",
+          rc == 0 and os.path.isfile(BOOK2) and open(BOOK, "rb").read() == book_before)
+    old_res = os.path.join(SD, "G6_RESULT.txt")
+    ec.write_new_text(old_res, "g6: FAIL\n")
+    w2 = openpyxl.load_workbook(BOOK2)
+    for r, v in ((2, "yes"), (4, "no"), (6, "no")):
+        w2[g6.SHEET].cell(row=r, column=g6.COLUMNS.index(g6.ANSWER_COL) + 1, value=v)
+    w2.save(BOOK2)
+    res2 = os.path.join(SD, "G6_RESULT_v2.txt")
+    rc, out, exc = run("--summarize", "--area", "charlotte_dev", "--file", BOOK2, "--result", res2)
+    rec2 = g6.read_result(res2) if os.path.isfile(res2) else {}
+    check("--summarize --file --result with new names: names and hashes the new file; the first result is unchanged",
+          rc == 0 and rec2.get("review_file") == "g6_review_v2.xlsx" and rec2.get("review_sha256") == ec.file_sha256(BOOK2)
+          and open(old_res, encoding="utf-8").read() == "g6: FAIL\n")
+
     # ---- summarize
     C = {n: i + 1 for i, n in enumerate(g6.COLUMNS)}
 

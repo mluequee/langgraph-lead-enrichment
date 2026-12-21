@@ -1,4 +1,4 @@
-"""Phase 2 intake rules on pulled fields (protocol Appendix B8; plan section 7, decisions 8 to 10).
+"""Phase 2 intake rules on pulled fields (protocol Appendix B8 as amended by B11(c); plan section 7, decisions 8 to 10).
 
 decide(state) reads only fields already on the lead state (business_name, place_id, source_attrs): no database, no
 network, no model. Every rule is evaluated; the reasons are listed in this fixed order and the first is the primary:
@@ -9,7 +9,8 @@ network, no model. Every rule is evaluated; the reasons are listed in this fixed
      (skip_reason returns one reason at most; the denylist wins when both apply)
   2. source_attrs operating_status == "permanently_closed"           -> INTAKE_CLOSED (temporarily_closed is kept)
   3. source_attrs brand_name or brand_wikidata present              -> INTAKE_BRAND
-  4. source_attrs domain_frame_count >= SHARED_DOMAIN_MIN (4)        -> INTAKE_SHARED_DOMAIN
+  4. source_attrs domain_frame_count >= SHARED_DOMAIN_MIN (3)        -> INTAKE_SHARED_DOMAIN
+     (the count is distinct locations in the frame, not records: B11(c), e2e_db.domain_frame_count)
   5. source_attrs address_group present (a B6 group member)          -> INTAKE_DUPLICATE_ADDRESS
 
 No reason -> keep. A state with empty source_attrs (fixture leads) is decided by rule 1 only.
@@ -22,7 +23,9 @@ import lead_state
 from lead_state import (INTAKE_AT_NAME, INTAKE_BRAND, INTAKE_CLOSED, INTAKE_DENYLIST, INTAKE_DUPLICATE_ADDRESS,
                         INTAKE_SHARED_DOMAIN)
 
-SHARED_DOMAIN_MIN = 4               # B8: root domain on 4 or more frame records (matching uses 3; see source_match)
+# B11(c): root domain at 3 or more distinct locations in the frame (Appendix A2 test 3). The B2(b)/B6(b) linking limit
+# in source_match is also 3 but counts records; it is a separate rule.
+SHARED_DOMAIN_MIN = 3
 CLOSED_STATUS = "permanently_closed"
 DENYLIST_PREFIX = "Place ID denylist"
 

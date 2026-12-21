@@ -169,7 +169,7 @@ ROWS = [
     row("er-brand", N_BRAND, "107 Gum St", "+17045550607",
         brand={"wikidata": None, "names": {"primary": "Wimbrelique Group"}}),
     *[row(f"er-sh{i}", N_SHARED, f"20{i} {st} St", f"+1704555061{i}", SHARED_SITE)
-      for i, st in ((1, "Holly"), (2, "Ivy"), (3, "Laurel"), (4, "Maple"))],   # one domain on 4 frame records
+      for i, st in ((1, "Holly"), (2, "Ivy"), (3, "Laurel"), (4, "Maple"))],   # one domain at 4 locations
     row("er-dup1", N_DUP, "300 Harbor Rd", "+17045550621"),        # B6(a): one address group of two
     row("er-dup2", N_DUP, "300 Harbor Road", "+17045550622"),
 ]

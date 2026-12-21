@@ -580,10 +580,11 @@ import source_match as sm  # noqa: E402
 # Invented names for the job fixture (none appears in a tracked file). JOB_PLANTED is the numbers-differ pairs' name.
 JOB_PLANTED = "Brindlecove Barbershop"
 MERGE_NAME = "Orrinvale Barbers"
-CLIQUE_NAME = "Wrenhollow Fade Parlor"
+CLIQUE_NAME = "Wrenhollow Ostrevaine Barbers"
+CLIQUE_NAME2 = "Wrenhollow Bravontik Barbers"     # 60-89 against CLIQUE_NAME
 PLAIN_NAME = "Kestrelmoor Barber Den"
 NOLIC_NAME = "Zinnfield Barber Room"
-JOB_NAMES = [JOB_PLANTED, MERGE_NAME, CLIQUE_NAME, PLAIN_NAME, NOLIC_NAME,
+JOB_NAMES = [JOB_PLANTED, MERGE_NAME, CLIQUE_NAME, CLIQUE_NAME2, PLAIN_NAME, NOLIC_NAME,
              "Brindlecove", "Orrinvale", "Wrenhollow", "Kestrelmoor", "Zinnfield"]
 ALL_OUT = []
 
@@ -631,15 +632,15 @@ def jrow(id_, name, street, phones, websites=None, sources="default"):
 
 
 JOB_ROWS = [
-    jrow("j-nd1", JOB_PLANTED, "100 Example Ave", ["+17045550501"]),             # case 1 pair: numbers differ
-    jrow("j-nd2", JOB_PLANTED, "104 Example Ave", ["+17045550502"]),
+    jrow("j-nd1", JOB_PLANTED, "100 Example Ave", ["+17045550501"]),             # case 2 pair: numbers differ, one
+    jrow("j-nd2", JOB_PLANTED, "104 Example Ave", ["+17045550501"]),             # phone: not merged, in a set (B11(a))
     jrow("j-bk1", JOB_PLANTED, "100 Sample St", ["+17045550503"], ["https://booksy.com/a-example"]),  # case 7 pair
     jrow("j-bk2", JOB_PLANTED, "104 Sample St", ["+17045550504"], ["https://booksy.com/b-example"]),
     jrow("j-m1", MERGE_NAME, "300 Harbor Rd", ["+17045550511"]),                 # planted merge: (a) and (b)
     jrow("j-m2", MERGE_NAME, "300 Harbor Road", ["+17045550511"]),
-    jrow("j-c1", CLIQUE_NAME, "10 Alder Ln", ["+17045550521"]),                  # linked chain, not a clique
-    jrow("j-c2", CLIQUE_NAME, "20 Birch Ln", ["+17045550521", "+17045550522"]),
-    jrow("j-c3", CLIQUE_NAME, "30 Cedar Ln", ["+17045550522"]),
+    jrow("j-c1", CLIQUE_NAME, "10 Alder Ln", ["+17045550521"]),                  # one location, linked chain: c1-c2 by
+    jrow("j-c2", CLIQUE_NAME2, "10 Alder Ln", ["+17045550521"]),                 # phone, c2-c3 by name and address,
+    jrow("j-c3", CLIQUE_NAME2, "10 Alder Ln", ["+17045550522"]),                 # c1-c3 nothing: not a clique
     jrow("j-plain", PLAIN_NAME, "500 Dogwood Dr", ["+17045550531"]),
     jrow("j-nolic", NOLIC_NAME, "600 Elm Ct", ["+17045550541"], sources=None),   # no license -> "[]"
     jrow("j-plain", PLAIN_NAME, "500 Dogwood Dr", ["+17045550531"]),             # repeated id -> rejected

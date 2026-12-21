@@ -16,8 +16,8 @@ Idempotency (plan section 5, rulings of 2026-12-11):
   timestamps, so a second pass on a later date (or a later release with the same content) is `unchanged`.
 - address_group lives in the leads column only, never in attrs_json, so it is outside content_sha256; lead_to_state
   adds it to source_attrs and state_to_rows takes it back out.
-- domain_frame_count (B8 input) is never stored: lead_to_state computes it from the area's frame and adds it to
-  source_attrs; state_to_rows drops it. So it is outside content_sha256 too.
+- domain_frame_count (B8 input; distinct locations, B11(c)) is never stored: lead_to_state computes it from the area's
+  frame and adds it to source_attrs; state_to_rows drops it. So it is outside content_sha256 too.
 
 The area's frame (ruling of 2026-12-12, part 4B): the latest overture run's frame_members plus the frame_members of
 EVERY option_c run of the area (an option C run's members are the gpl: leads that run wrote; a run that writes none has
@@ -572,11 +572,13 @@ def recompute_address_groups(conn, area, overture_run_id=None):
 
 
 def domain_frame_count(conn, lead_key):
-    """B8 input: how many leads of the lead's area in the area's frame (union_frame_keys: the latest overture run's
-    frame plus every option_c run's members) carry the lead's key domain. All of the lead's key domains are counted
-    and the maximum is returned. Shared platforms are not key domains; a lead with no key domain, or an area with an
-    empty frame, gives 0. The count uses source_match.domain_record_counts (the same counting as
-    frame_shared_domains); the threshold is intake's."""
+    """B8 input, as amended by B11(c): how many distinct locations in the lead's area's frame (union_frame_keys: the
+    latest overture run's frame plus every option_c run's members) carry the lead's key domain. A location is an
+    address key plus a street number (source_match.domain_location_counts): duplicate records of one location count
+    once, and a record with no address key adds none. All of the lead's key domains are counted and the maximum is
+    returned. Shared platforms are not key domains; a lead with no key domain, or an area with an empty frame, gives 0.
+    The B2(b)/B6(b) linking limit still counts records (source_match.domain_record_counts); the threshold is
+    intake's."""
     row = conn.execute("SELECT area, root_domain FROM leads WHERE lead_key = ?", (lead_key,)).fetchone()
     if row is None:
         raise KeyError("lead not found")
@@ -584,9 +586,11 @@ def domain_frame_count(conn, lead_key):
     if not keys:
         return 0
     frame = set(union_frame_keys(conn, row["area"]))
-    records = [{"domains": json.loads(rd or "[]")} for k, rd in conn.execute(
-        "SELECT lead_key, root_domain FROM leads WHERE area = ?", (row["area"],)) if k in frame]
-    counts = source_match.domain_record_counts(records)
+    records = [{"domains": json.loads(rd or "[]"), "addr_key": ak, "number": num or ""}
+               for k, rd, ak, num in conn.execute(
+                   "SELECT lead_key, root_domain, addr_key, street_number FROM leads WHERE area = ?", (row["area"],))
+               if k in frame]
+    counts = source_match.domain_location_counts(records)
     return max(counts.get(d, 0) for d in keys)
 
 

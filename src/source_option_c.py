@@ -29,7 +29,7 @@ run_option_c (one transaction, all or nothing). Per hit, in discovery order:
      fetch whose final URL is on one (or has no registered domain) -> no_own_website (nothing kept but the count)
   5. fetch; fetch failed (None, or no usable final_url) or no usable field on the page -> site_unreadable (the lead is
      still matched and, unmatched, written with the fields the site gave: possibly none)
-  6. B2 (source_match.match_option_c, unchanged) against the Overture leads of the area's latest overture run, with
+  6. B2 as amended by B11(b) (source_match.match_option_c) against the Overture leads of the area's latest overture run, with
      held = Overture leads that already hold a Place ID (updated as this run links them) and the shared-domain list
      taken from the area's frame (e2e_db.union_frame_keys) as it stands before the run:
        matched   -> option_c_links(place_id, lead key, how, run_id); the Overture lead's oc_match = 'matched'
@@ -47,7 +47,9 @@ matched + ambiguous + none; leads_written = ambiguous + none.
 
 Matching uses every phone the site gave; a stored gpl: lead keeps its first phone only (one phone field), so B6 over
 the frame sees that one. The freeform address for matching is "street, city, region postal" when the site gave a
-street, else empty (no address evidence).
+street, else empty (no address evidence). B11(b): a phone or root domain matches only an Overture lead at the same
+address key with equal (or one empty) street numbers; a find with no address key (no street or no ZIP on its site) is
+matched on phone or root domain and name alone.
 
 Nothing here prints or logs; an error message never holds a field value or a Place ID.
 """

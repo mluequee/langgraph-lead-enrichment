@@ -139,7 +139,7 @@ NAMES = [NAME_AT, NAME_PLAIN, "Drevmoss", "Kelvadine", "Quintavo"]
 DENY = sorted(intake.PLACE_ID_DENYLIST)[0]          # a real denylist entry of the frozen intake.py; never printed
 GROUP = "addr:0123456789abcdef"
 ALL_ATTRS = {"operating_status": "permanently_closed", "brand_name": "Kelvadine Group", "brand_wikidata": "Q999999991",
-             "domain_frame_count": 4, "address_group": GROUP}
+             "domain_frame_count": 3, "address_group": GROUP}
 
 
 def st(name=NAME_PLAIN, place_id=None, attrs=None, key="ovt:si-1", source="fixture"):
@@ -177,12 +177,14 @@ def rule_cases():
         ("rule 3 negative: both None -> keep", st(attrs={"brand_name": None, "brand_wikidata": None}), keep),
         ("rule 3 negative: empty and blank strings -> keep", st(attrs={"brand_name": "", "brand_wikidata": "   "}),
          keep),
+        ("rule 4: domain_frame_count 3 -> INTAKE_SHARED_DOMAIN (B11(c): 3 or more locations)",
+         st(attrs={"domain_frame_count": 3}), skip(INTAKE_SHARED_DOMAIN)),
         ("rule 4: domain_frame_count 4 -> INTAKE_SHARED_DOMAIN", st(attrs={"domain_frame_count": 4}),
          skip(INTAKE_SHARED_DOMAIN)),
         ("rule 4: domain_frame_count 5 -> INTAKE_SHARED_DOMAIN", st(attrs={"domain_frame_count": 5}),
          skip(INTAKE_SHARED_DOMAIN)),
-        ("rule 4 negative: domain_frame_count 3 -> keep (3 is the matching limit, not intake's)",
-         st(attrs={"domain_frame_count": 3}), keep),
+        ("rule 4 negative: domain_frame_count 2 -> keep (1 or 2 locations are fine: Appendix A2 test 3)",
+         st(attrs={"domain_frame_count": 2}), keep),
         ("rule 4 negative: domain_frame_count 0 -> keep", st(attrs={"domain_frame_count": 0}), keep),
         ("rule 4 negative: domain_frame_count absent -> keep", st(attrs={"operating_status": "open"}), keep),
         ("rule 5: address_group present -> INTAKE_DUPLICATE_ADDRESS", st(attrs={"address_group": GROUP}),
@@ -209,7 +211,7 @@ def rule_cases():
         ("empty source_attrs (fixture lead) -> keep", st(attrs={}), keep),
         ("every attribute present but none firing -> keep",
          st(attrs={"operating_status": "temporarily_closed", "brand_name": " ", "brand_wikidata": None,
-                   "domain_frame_count": 3, "address_group": None}), keep),
+                   "domain_frame_count": 2, "address_group": None}), keep),
     ]
     no_attrs = st()
     del no_attrs["source_attrs"]
@@ -245,7 +247,7 @@ e = raises(lambda: si.decide(st(attrs={"domain_frame_count": "4"})), TypeError)
 check("decide: a non-int domain_frame_count raises TypeError (not silently kept)", isinstance(e, TypeError))
 e = raises(lambda: si.decide(st(attrs={"domain_frame_count": True})), TypeError)
 check("decide: a bool domain_frame_count raises TypeError", isinstance(e, TypeError))
-check("decide: SHARED_DOMAIN_MIN is 4 (B8)", si.SHARED_DOMAIN_MIN == 4)
+check("decide: SHARED_DOMAIN_MIN is 3 (B11(c))", si.SHARED_DOMAIN_MIN == 3)
 
 # ================================================================================== 2. frozen intake.py, unchanged
 check("intake: source_intake uses the frozen src/intake.py module",
@@ -354,8 +356,8 @@ MUTATIONS = [
      "RULES = (_rule_skip_reason, _rule_closed, _rule_brand, _rule_address_group)"),
     ("rule 5 removed (address group)", RULES_LINE,
      "RULES = (_rule_skip_reason, _rule_closed, _rule_brand, _rule_shared_domain)"),
-    ("rule 4 threshold 4 -> 5", "SHARED_DOMAIN_MIN = 4 ", "SHARED_DOMAIN_MIN = 5 "),
-    ("rule 4 threshold 4 -> 3", "SHARED_DOMAIN_MIN = 4 ", "SHARED_DOMAIN_MIN = 3 "),
+    ("rule 4 threshold 3 -> 4 (the old B8 value)", "SHARED_DOMAIN_MIN = 3\n", "SHARED_DOMAIN_MIN = 4\n"),
+    ("rule 4 threshold 3 -> 2", "SHARED_DOMAIN_MIN = 3\n", "SHARED_DOMAIN_MIN = 2\n"),
     ("rule 4 '>=' -> '>'", "n >= SHARED_DOMAIN_MIN", "n > SHARED_DOMAIN_MIN"),
     ("rule 3 brand_wikidata ignored", '_present(attrs.get("brand_name")) or _present(attrs.get("brand_wikidata"))',
      '_present(attrs.get("brand_name"))'),
@@ -421,7 +423,7 @@ try:
     k_skip, k_multi, k_keep = "ovt:si-skip", "ovt:si-multi", "ovt:si-keep"
     r_skip = arun(g.ainvoke(st(key=k_skip, attrs={"operating_status": "permanently_closed"})))
     r_multi = arun(g.ainvoke(st(NAME_AT, key=k_multi, attrs=ALL_ATTRS)))
-    r_keep = arun(g.ainvoke(st(key=k_keep, attrs={"operating_status": "open", "domain_frame_count": 3})))
+    r_keep = arun(g.ainvoke(st(key=k_keep, attrs={"operating_status": "open", "domain_frame_count": 2})))
     check("graph skip: owner runner called 0 times for skipped leads (counter)",
           k_skip not in stub.calls and k_multi not in stub.calls)
     check("graph skip: qualify and contact never ran for skipped leads",

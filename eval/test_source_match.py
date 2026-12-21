@@ -1,4 +1,4 @@
-"""Free checks for src/source_match.py (phase 2, Appendix B rules B2 and B4 to B7).
+"""Free checks for src/source_match.py (phase 2, Appendix B rules B2 and B4 to B7, as amended by B11).
 
     python eval/test_source_match.py
 
@@ -9,7 +9,8 @@ digits with no separators.
 Covers: parity with eval/overture_coverage.py on the copied helpers (allowed differences listed below); plan
 section 9 dedupe cases 1 to 10 and 15; phase 0 shapes #6, #25, #27, #29, #32, #44, #47 rebuilt with invented data;
 the B2 option C rules for cases 11 to 14 at the function level; the "numbers differ" count including the blocked
-no-number record; the 2026-12-10 rulings R2 to R6.
+no-number record; the 2026-12-10 rulings R2 to R6; B11(a) (no link across locations), B11(b) (a find matches by phone
+or domain only at the same location or with no address key) and B11(c) (locations per root domain).
 
 Allowed differences from eval/overture_coverage.py (everything else copied must behave identically):
   D1  Venue-first parsing (B4) is a new function, parse_street. split_address itself is unchanged, so its 'street'
@@ -211,9 +212,10 @@ check("case 1: numbers 100/104, no link -> not merged", r["groups"] == [] and r[
 check("case 1: numbers differ count = 1", len(r["numbers_differ_sets"]) == 1)
 
 r = dd(rec("t:1", "100", phones=["+17045550101"]), rec("t:2", "104", phones=["+17045550101"]))
-check("case 2: same phone -> merged by (b)", r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"]
-      and not pair(r, "t:1", "t:2")["a"])
-check("case 2: not in the numbers differ count", r["numbers_differ_sets"] == [])
+check("case 2: numbers 100/104, same phone -> not merged (B11(a)), though the phone link is seen",
+      r["groups"] == [] and r["group_of"] == {} and pair(r, "t:1", "t:2")["links"] == {"phone"}
+      and not pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"])
+check("case 2: in the numbers differ sets (G6 reviews it)", r["numbers_differ_sets"] == [["t:1", "t:2"]])
 
 r = dd(rec("t:1", "100"), rec("t:2", "100"))
 check("case 3: numbers 100/100, no link -> merged by (a)", r["groups"] == [["t:1", "t:2"]]
@@ -221,8 +223,9 @@ check("case 3: numbers 100/100, no link -> merged by (a)", r["groups"] == [["t:1
 
 r = dd(rec("t:1", "100", websites=["https://zephyrcutsexample.com"]),
        rec("t:2", "104", websites=["http://www.zephyrcutsexample.com/book"]))
-check("case 4: same own domain -> merged by (b)", r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"])
-check("case 4: not in the numbers differ count", r["numbers_differ_sets"] == [])
+check("case 4: numbers 100/104, same own domain -> not merged (B11(a))",
+      r["groups"] == [] and pair(r, "t:1", "t:2")["links"] == {"domain"} and not pair(r, "t:1", "t:2")["b"])
+check("case 4: in the numbers differ sets (G6 reviews it)", r["numbers_differ_sets"] == [["t:1", "t:2"]])
 
 r = dd(rec("t:1", "100"), rec("t:2", ""))
 check("case 5: numbers 100/empty, no link -> merged by (a)", r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["a"])
@@ -297,8 +300,9 @@ check("#27 variant: same address, number and phone, names below 60 -> not merged
 
 # #29: 100 vs 140, same phone, names >= 60 -> (b); variant no link
 r = dd(rec("t:1", "100", phones=["+17045550101"]), rec("t:2", "140", phones=["+17045550101"]))
-check("#29: number mismatch does not block a phone-backed merge (B6(b))",
-      r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"])
+check("#29: a number mismatch blocks a phone-backed merge (B11(a)); the pair is a numbers differ set",
+      r["groups"] == [] and not pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"]
+      and r["numbers_differ_sets"] == [["t:1", "t:2"]])
 r = dd(rec("t:1", "100"), rec("t:2", "140"))
 check("#29 variant: no link -> not merged, counted under numbers differ (names >= 90)",
       r["groups"] == [] and len(r["numbers_differ_sets"]) == 1)
@@ -324,7 +328,7 @@ o44 = O("ovt:o44", "The Barbers Hair", freeform="100 Example Ave", postcode=ZIP)
 check("#44 under B2 (R4): unstripped names, both numbers equal -> matched by (c)",
       oc_match(f44, [o44]) == {"status": "matched", "lead_key": "ovt:o44", "how": ("c",), "candidates": ["ovt:o44"]})
 
-# #47: same name, 104 vs find at 100, different phones, no domain -> not matched; shared own domain -> (b)
+# #47: same name, 104 vs find at 100, different phones, no domain -> not matched; with a shared own domain too (B11(b))
 f47 = O("gpl:f47", BASE, phones=["+17045550121"], freeform="100 Example Ave", postcode=ZIP)
 o47 = O("ovt:o47", BASE, phones=["+17045550122"], freeform="104 Example Ave", postcode=ZIP)
 m = oc_match(f47, [o47])
@@ -334,8 +338,8 @@ f47d = O("gpl:f47", BASE, phones=["+17045550121"], websites=["https://zephyrcuts
 o47d = O("ovt:o47", BASE, phones=["+17045550122"], websites=["https://www.zephyrcutsexample.com/"],
          freeform="104 Example Ave", postcode=ZIP)
 m = oc_match(f47d, [o47d])
-check("#47 with a shared non-platform domain: matched by B2(b)",
-      m["status"] == "matched" and m["lead_key"] == "ovt:o47" and m["how"] == ("b",))
+check("#47 with a shared non-platform domain, numbers differ: not matched under B2(b) (B11(b))",
+      m["status"] == "none" and m["lead_key"] is None and sm.links(f47d, o47d) == {"domain"})
 
 # ================================================================== B2 option C rules, cases 11 to 14
 OV = O("ovt:base", BASE, phones=["+17045550101"], freeform="100 Example Ave", postcode=ZIP)
@@ -350,31 +354,35 @@ m = oc_match(f13, [OV])
 check("case 13: no house number on the site -> not matched under (c)",
       f13["number"] == "" and "c" not in sm.option_c_rules(f13, OV) and m["status"] == "none")
 m = oc_match(O("gpl:c14", BASE, phones=["+17045550101"], freeform="104 Example Ave", postcode=ZIP), [OV])
-check("case 14: 104 Example Ave, same phone -> matched by (a)",
-      m["status"] == "matched" and m["lead_key"] == "ovt:base" and m["how"] == ("a",))
+check("case 14: 104 Example Ave, same phone -> not matched (B11(b): numbers differ), written as its own lead",
+      m["status"] == "none" and m["lead_key"] is None)
 
 # B2 ambiguity, Place ID holders, shared domains
 OV2 = O("ovt:base2", BASE, phones=["+17045550101"], freeform="300 Other Rd", postcode=ZIP)
-m = oc_match(O("gpl:x", BASE, phones=["+17045550101"], freeform="104 Example Ave", postcode=ZIP), [OV, OV2])
-check("B2: two Overture leads qualify -> ambiguous", m["status"] == "ambiguous" and m["candidates"] == ["ovt:base", "ovt:base2"])
+m = oc_match(O("gpl:x", BASE, phones=["+17045550101"]), [OV, OV2])
+check("B2: two Overture leads qualify (a find with no address) -> ambiguous",
+      m["status"] == "ambiguous" and m["candidates"] == ["ovt:base", "ovt:base2"])
+m = oc_match(O("gpl:x", BASE, phones=["+17045550101"], freeform="100 Example Ave", postcode=ZIP), [OV, OV2])
+check("B11(b): the same phone at two locations -> matched to the find's own location only",
+      m["status"] == "matched" and m["lead_key"] == "ovt:base" and m["how"] == ("a", "c"))
 m = oc_match(O("gpl:x", BASE, freeform="100 Example Ave", postcode=ZIP), [OV], held={"ovt:base"})
 check("B2: qualifying lead already holds a Place ID -> ambiguous", m["status"] == "ambiguous")
 _dom = ["https://zephyrcutsexample.com"]
 ovs3 = [O(f"ovt:d{i}", BASE, websites=_dom, freeform=f"{i}00 Other Rd", postcode=ZIP) for i in range(1, 4)]
-m = oc_match(O("gpl:x", BASE, websites=_dom, freeform="900 Sample St", postcode=ZIP), ovs3)
+m = oc_match(O("gpl:x", BASE, websites=_dom), ovs3)                  # no address: only the 3-record limit decides
 check("B2(b): domain on 3 frame records is not a link", m["status"] == "none")
-m = oc_match(O("gpl:x", BASE, websites=_dom, freeform="900 Sample St", postcode=ZIP), ovs3[:2])
+m = oc_match(O("gpl:x", BASE, websites=_dom), ovs3[:2])
 check("B2(b): domain on 2 frame records is a link (both qualify -> ambiguous)",
       m["status"] == "ambiguous")
-m = oc_match(O("gpl:x", BASE, websites=["https://zephyr.square.site"], freeform="900 Sample St", postcode=ZIP),
+m = oc_match(O("gpl:x", BASE, websites=["https://zephyr.square.site"]),
              [O("ovt:sq", BASE, websites=["https://zephyr.square.site"], freeform="100 Example Ave", postcode=ZIP)])
 check("B2(b): shared platform is not a link", m["status"] == "none")
 m = oc_match(O("gpl:x", "Zephyrine Cuts", freeform="100 Example Ave", postcode=ZIP), [OV])
 check("B2(c): address-only needs 90 (name 60-89 -> none)", m["status"] == "none")
 
 # ================================================================== B7: no key confirms alone
-r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "250", name="Quill Fade Studio", street="Sample St", websites=_dom))
-check("B7: shared own domain, names disagree -> not merged", r["groups"] == [] and pair(r, "t:1", "t:2")["links"] == {"domain"})
+r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "100", name="Quill Fade Studio", websites=_dom))
+check("B7: shared own domain at one address, names disagree -> not merged", r["groups"] == [] and pair(r, "t:1", "t:2")["links"] == {"domain"})
 
 # ================================================================== rulings R2 to R5
 # R2: a record already in a DUPLICATE_ADDRESS group can also appear in a numbers-differ set
@@ -385,13 +393,22 @@ check("R2: group members also appear in the numbers differ set with the 104 reco
 r = dd(rec("t:1", "100"), rec("t:2", "104"), rec("t:3", "108", name="Quill Fade Studio"))
 check("R2: a record scoring below 90 against every other does not join the set", r["numbers_differ_sets"] == [["t:1", "t:2"]])
 
-# R3: chaining
+# R3: chaining (one location: A-B by phone at 60-89, B-C by address and name, A-C 60-89 with no link)
 A = rec("t:a", "100", phones=["+17045550131"])
-B = rec("t:b", "250", street="Sample St", phones=["+17045550131"], websites=_dom)
-C = rec("t:c", "300", street="Other Rd", phones=["+17045550132"], websites=_dom)
+B = rec("t:b", "100", name="Zephyrine Cuts", phones=["+17045550131"])
+C = rec("t:c", "100", name="Zephyrine Cuts", phones=["+17045550132"])
 r = dd(A, B, C)
-check("R3: A-B phone, B-C domain, A-C nothing -> no group", r["groups"] == [] and r["group_of"] == {})
+check("R3: A-B (b) only, B-C (a) only, A-C nothing",
+      (pair(r, "t:a", "t:b")["a"], pair(r, "t:a", "t:b")["b"]) == (False, True)
+      and (pair(r, "t:b", "t:c")["a"], pair(r, "t:b", "t:c")["b"]) == (True, False)
+      and not pair(r, "t:a", "t:c")["a"] and not pair(r, "t:a", "t:c")["b"])
+check("R3: ...so no group is formed by chaining", r["groups"] == [] and r["group_of"] == {})
 check("R3: linked but not a clique count = 1", r["not_clique_sets"] == [["t:a", "t:b", "t:c"]])
+r = dd(rec("t:a", "100", phones=["+17045550131"]),
+       rec("t:b", "250", street="Sample St", phones=["+17045550131"], websites=_dom),
+       rec("t:c", "300", street="Other Rd", phones=["+17045550132"], websites=_dom))
+check("B11(a): a phone and domain chain over three addresses links nothing: no group, no not-a-clique set",
+      r["groups"] == [] and r["not_clique_sets"] == [] and r["numbers_differ_sets"] == [])
 r = dd(rec("t:1", "100"), rec("t:2", "", phones=["+17045550141"]), rec("t:3", "104", phones=["+17045550141"]))
 check("R3: blocked no-number record keeps its phone link -> merges with that one only",
       r["blocked_no_number"] == ["t:2"] and r["groups"] == [["t:2", "t:3"]] and r["not_clique_sets"] == [])
@@ -412,11 +429,15 @@ m = oc_match(O("gpl:x", "Barbers Hair", freeform="Example Ave", postcode=ZIP),
 check("R4 under B2: fallback, no number on the find -> not matched", m["status"] == "none")
 
 # R5: a domain on 3 or more frame records never links for dedupe
-r = dd(*[rec(f"t:{i}", f"{i}00", street=s, websites=_dom) for i, s in ((1, "Example Ave"), (2, "Sample St"), (3, "Other Rd"))])
-check("R5: same name and own domain on 3 records, different streets -> no group", r["groups"] == [])
-r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "200", street="Sample St", websites=_dom))
-check("R5: the same domain on 2 records still merges by (b)", r["groups"] == [["t:1", "t:2"]])
-r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "200", street="Sample St", websites=_dom), shared_domains={"zephyrcutsexample.com"})
+# (names 60-89 at one location, so only the domain link could merge them)
+_r5 = [rec("t:1", "100", websites=_dom), rec("t:2", "100", name="Zephyrine Cuts", websites=_dom)]
+r = dd(*_r5, rec("t:3", "300", street="Other Rd", websites=_dom))
+check("R5: own domain on 3 records -> never links, even at one location", r["groups"] == []
+      and pair(r, "t:1", "t:2")["links"] == set())
+r = dd(*_r5)
+check("R5: the same domain on 2 records at one location still merges by (b)",
+      r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"])
+r = dd(*_r5, shared_domains={"zephyrcutsexample.com"})
 check("R5: a passed-in shared set is honored", r["groups"] == [])
 
 # R6: under the unstripped fallback every rule needs 90, phone- and domain-backed ones included
@@ -425,48 +446,152 @@ _s, _fb = sm.compare_names(GEN, GR)
 check("R6: '%s' vs '%s' uses the fallback and scores 60-89 (score %.1f)" % (GEN, GR, _s), _fb and 60 <= _s < 90)
 check("R6: ...and its generic-stripped name_score is 0", sm.name_score(GEN, GR) == 0.0)
 r = dd(rec("t:1", "100", name=GEN, phones=["+17045550101"]),
-       rec("t:2", "250", name=GR, street="Sample St", phones=["+17045550101"]))
-check("R6: that pair, shared phone, different addresses -> not merged under B6", r["groups"] == []
+       rec("t:2", "100", name=GR, phones=["+17045550101"]))
+check("R6: that pair, shared phone, one location -> not merged under B6", r["groups"] == []
       and pair(r, "t:1", "t:2")["links"] == {"phone"} and not pair(r, "t:1", "t:2")["b"])
 f = O("gpl:r6", GEN, phones=["+17045550101"], freeform="100 Example Ave", postcode=ZIP)
-o = O("ovt:r6", GR, phones=["+17045550101"], freeform="250 Sample St", postcode=ZIP)
+o = O("ovt:r6", GR, phones=["+17045550101"], freeform="100 Example Ave", postcode=ZIP)
 check("R6: ...and not matched under B2(a)", oc_match(f, [o])["status"] == "none" and sm.option_c_rules(f, o) == ())
 _ld = ["https://larchbarberexample.com"]
-r = dd(rec("t:1", "100", name=GEN, websites=_ld), rec("t:2", "250", name=GR, street="Sample St", websites=_ld))
+r = dd(rec("t:1", "100", name=GEN, websites=_ld), rec("t:2", "100", name=GR, websites=_ld))
 check("R6: that pair, shared non-platform domain -> not merged under B6", r["groups"] == []
       and pair(r, "t:1", "t:2")["links"] == {"domain"} and not pair(r, "t:1", "t:2")["b"])
 f = O("gpl:r6", GEN, websites=_ld, freeform="100 Example Ave", postcode=ZIP)
-o = O("ovt:r6", GR, websites=_ld, freeform="250 Sample St", postcode=ZIP)
+o = O("ovt:r6", GR, websites=_ld, freeform="100 Example Ave", postcode=ZIP)
 check("R6: ...and not matched under B2(b)", oc_match(f, [o])["status"] == "none" and sm.option_c_rules(f, o) == ())
 
 _s, _fb = sm.compare_names(GEN, "Barbers Hair")
 check("R6: '%s' vs 'Barbers Hair' uses the fallback and scores 100 (score %.1f)" % (GEN, _s), _fb and _s == 100.0)
 r = dd(rec("t:1", "100", name=GEN, phones=["+17045550101"]),
-       rec("t:2", "250", name="Barbers Hair", street="Sample St", phones=["+17045550101"]))
-check("R6: that pair, shared phone, different addresses -> merged under B6(b)",
+       rec("t:2", "", name="Barbers Hair", phones=["+17045550101"]))
+check("R6: that pair, shared phone, one location (one number empty) -> merged under B6(b)",
       r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"])
 m = oc_match(O("gpl:r6", GEN, phones=["+17045550101"], freeform="100 Example Ave", postcode=ZIP),
-             [O("ovt:r6", "Barbers Hair", phones=["+17045550101"], freeform="250 Sample St", postcode=ZIP)])
+             [O("ovt:r6", "Barbers Hair", phones=["+17045550101"], freeform="Example Ave", postcode=ZIP)])
 check("R6: ...and matched under B2(a)", m["status"] == "matched" and m["how"] == ("a",))
 
 _s, _fb = sm.compare_names("Barbers Hair", "The Barbers Hair LLC")
 check("R6: another fallback pair scores >= 90 (score %.1f)" % _s, _fb and _s >= 90)
 r = dd(rec("t:1", "100", name="Barbers Hair", phones=["+17045550161"]),
-       rec("t:2", "250", name="The Barbers Hair LLC", street="Sample St", phones=["+17045550161"]))
-check("R6: fallback >= 90 with a phone link keeps working (B6(b))", r["groups"] == [["t:1", "t:2"]])
+       rec("t:2", "", name="The Barbers Hair LLC", phones=["+17045550161"]))
+check("R6: fallback >= 90 with a phone link keeps working at one location (B6(b))",
+      r["groups"] == [["t:1", "t:2"]] and not pair(r, "t:1", "t:2")["a"])
 _s, _fb = sm.compare_names("Barbers Umber Fennel", "Barbers Hair")
 check("R6: a fallback pair scores 60-89 (score %.1f)" % _s, _fb and 60 <= _s < 90)
 r = dd(rec("t:1", "100", name="Barbers Umber Fennel", phones=["+17045550162"]),
-       rec("t:2", "250", name="Barbers Hair", street="Sample St", phones=["+17045550162"]))
+       rec("t:2", "100", name="Barbers Hair", phones=["+17045550162"]))
 check("R6: fallback 60-89 with a phone link does not merge (B6(b))", r["groups"] == [])
 m = oc_match(O("gpl:r6", "Barbers Umber Fennel", phones=["+17045550162"], freeform="100 Example Ave", postcode=ZIP),
-             [O("ovt:r6", "Barbers Hair", phones=["+17045550162"], freeform="250 Sample St", postcode=ZIP)])
+             [O("ovt:r6", "Barbers Hair", phones=["+17045550162"], freeform="100 Example Ave", postcode=ZIP)])
 check("R6: fallback 60-89 with a phone link does not match (B2(a))", m["status"] == "none")
 _s, _fb = sm.compare_names(BASE, "Zephyrine Cuts")
 r = dd(rec("t:1", "100", phones=["+17045550163"]),
-       rec("t:2", "250", name="Zephyrine Cuts", street="Sample St", phones=["+17045550163"]))
-check("R6: generic-stripped 60-89 (score %.1f) with a phone link still merges at 60" % _s,
+       rec("t:2", "100", name="Zephyrine Cuts", phones=["+17045550163"]))
+check("R6: generic-stripped 60-89 (score %.1f) with a phone link still merges at 60 (one location)" % _s,
       not _fb and 60 <= _s < 90 and r["groups"] == [["t:1", "t:2"]])
+
+# ================================================================== B11 (amendment 2026-12-19): one lead per location
+P1 = ["+17045550171"]
+ALT = "Zephyrine Cuts"                                        # 60-89 against BASE: only a phone or domain can merge it
+
+# (a) dedupe: same key
+r = dd(rec("t:1", "100", phones=P1), rec("t:2", "100", name=ALT, phones=P1))
+check("B11(a): same key, equal numbers, shared phone, name 60-89 -> merged by (b) only",
+      r["groups"] == [["t:1", "t:2"]] and pair(r, "t:1", "t:2")["b"] and not pair(r, "t:1", "t:2")["a"])
+r = dd(rec("t:1", "100", phones=P1), rec("t:2", "", name=ALT, phones=P1))
+check("B11(a): same key, one number empty, shared phone -> merged by (b)", r["groups"] == [["t:1", "t:2"]])
+r = dd(rec("t:1", "", phones=P1), rec("t:2", "", name=ALT, phones=P1))
+check("B11(a): same key, both numbers empty, shared phone -> merged by (b)", r["groups"] == [["t:1", "t:2"]])
+for _lab, _kw in (("phone", {"phones": P1}), ("root domain", {"websites": _dom})):
+    r = dd(rec("t:1", "100", **_kw), rec("t:2", "104", name=ALT, **_kw))
+    check(f"B11(a): same key, differing numbers, shared {_lab}, name 60-89 -> not merged, in a numbers differ set",
+          r["groups"] == [] and r["not_clique_sets"] == [] and r["numbers_differ_sets"] == [["t:1", "t:2"]])
+    r = dd(rec("t:1", "100", **_kw), rec("t:2", "104", name="Quill Fade Studio", **_kw))
+    check(f"B11(a): ...with names below 60 it joins no set (shared {_lab})", r["numbers_differ_sets"] == [])
+    r = dd(rec("t:1", "100", **_kw), rec("t:2", "100", street="Sample St", **_kw))
+    check(f"B11(a): different streets sharing a {_lab}, same name -> not linked, in no set",
+          r["groups"] == [] and r["not_clique_sets"] == [] and r["numbers_differ_sets"] == []
+          and not pair(r, "t:1", "t:2")["b"])
+    r = dd(rec("t:1", "100", **_kw), rec("t:2", "100", zip_="28298", **_kw))
+    check(f"B11(a): same street, different ZIP, shared {_lab} -> not linked", r["groups"] == [])
+    r = dd(rec("t:1", "100", zip_="", **_kw), rec("t:2", "100", **_kw))
+    check(f"B11(a): one record without an address key, shared {_lab} -> not linked",
+          r["groups"] == [] and r["numbers_differ_sets"] == [])
+    r = dd(rec("t:1", "100", zip_="", **_kw), rec("t:2", "104", zip_="", **_kw))
+    check(f"B11(a): two records without an address key, shared {_lab} -> not linked, in no set",
+          r["groups"] == [] and r["numbers_differ_sets"] == [])
+    r = dd(rec("t:1", "100", zip_="", **_kw), rec("t:2", "100", zip_="", **_kw))
+    check(f"B11(a): ...with the same street and number too (no ZIP, shared {_lab}) -> not linked",
+          r["groups"] == [] and not pair(r, "t:1", "t:2")["b"])
+r = dd(rec("t:1", "100", name="Barbers Umber Fennel", phones=P1), rec("t:2", "104", name="Barbers Hair", phones=P1))
+check("B11(a): differing numbers, shared phone, fallback name 60-89 -> in no set (B6(b) needs 90 there)",
+      r["groups"] == [] and r["numbers_differ_sets"] == [])
+r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "104", name=ALT, websites=_dom),
+       rec("t:3", "300", street="Other Rd", websites=_dom))
+check("B11(a), ruling 2026-12-20: a domain on 3 frame records is not a link, so a 60-89 pair joins no set",
+      r["numbers_differ_sets"] == [])
+r = dd(rec("t:1", "100", websites=_dom), rec("t:2", "104", websites=_dom), rec("t:3", "300", street="Other Rd", websites=_dom))
+check("B11(a): ...while a pair scoring 90 or more still joins on the name", r["numbers_differ_sets"] == [["t:1", "t:2"]])
+r = dd(rec("t:1", "100", phones=P1), rec("t:2", "", phones=P1), rec("t:3", "104", phones=P1))
+check("B11(a): 100 / empty / 104 sharing one phone -> no group; not a clique (clique rule unchanged)",
+      r["groups"] == [] and r["not_clique_sets"] == [["t:1", "t:2", "t:3"]] and r["blocked_no_number"] == ["t:2"])
+check("B11(a): ...and the trio is a numbers differ set", r["numbers_differ_sets"] == [["t:1", "t:2", "t:3"]])
+
+# (b) option C: (a) and (b) need the same location, or a find with no address key
+_bdom = ["https://morquandelexample.com"]
+OVB = O("ovt:b11", BASE, phones=P1, websites=_bdom, freeform="100 Example Ave", postcode=ZIP)
+
+
+def b11(ov=OVB, **kw):
+    """(status, how) of a 60-89 find sharing the phone and the domain, so (c) can never decide it."""
+    res = oc_match(O("gpl:b11", ALT, phones=P1, websites=_bdom, **kw), [ov])
+    return res["status"], res["how"]
+
+
+check("B11(b): same key, equal numbers -> matched by (a) and (b)",
+      b11(freeform="100 Example Ave", postcode=ZIP) == ("matched", ("a", "b")))
+check("B11(b): same key, the find has no number -> matched", b11(freeform="Example Ave", postcode=ZIP) == ("matched", ("a", "b")))
+check("B11(b): same key, the Overture record has no number -> matched",
+      b11(O("ovt:b11", BASE, phones=P1, websites=_bdom, freeform="Example Ave", postcode=ZIP),
+          freeform="100 Example Ave", postcode=ZIP) == ("matched", ("a", "b")))
+check("B11(b): same key, differing numbers -> not matched", b11(freeform="104 Example Ave", postcode=ZIP) == ("none", ()))
+check("B11(b): another street -> not matched", b11(freeform="100 Sample St", postcode=ZIP) == ("none", ()))
+check("B11(b): another ZIP -> not matched", b11(freeform="100 Example Ave", postcode="28298") == ("none", ()))
+check("B11(b): the find has no street -> matched", b11(postcode=ZIP) == ("matched", ("a", "b")))
+check("B11(b): the find has a street but no ZIP -> matched (no address key)",
+      b11(freeform="104 Sample St") == ("matched", ("a", "b")))
+check("B11(b): the find has a key, the Overture record has none -> not matched",
+      b11(O("ovt:b11", BASE, phones=P1, websites=_bdom, freeform="100 Example Ave"),
+          freeform="100 Example Ave", postcode=ZIP) == ("none", ()))
+
+# (c) locations per root domain
+_wd = "zephyrcutsexample.com"
+
+
+def locs(*specs):
+    """domain_location_counts over records on _dom given as (number, street) or (number, street, zip)."""
+    return sm.domain_location_counts([rec(f"t:{i}", s[0], street=s[1], websites=_dom, zip_=s[2] if len(s) > 2 else ZIP)
+                                      for i, s in enumerate(specs)])[_wd]
+
+
+check("B11(c): two locations plus one duplicate record -> 2 (3 records)",
+      locs(("100", "Example Ave"), ("100", "Example Avenue"), ("200", "Sample St")) == 2)
+check("B11(c): three distinct locations -> 3", locs(("100", "Example Ave"), ("200", "Sample St"), ("300", "Other Rd")) == 3)
+check("B11(c): two numbers on one key are two locations", locs(("100", "Example Ave"), ("104", "Example Ave")) == 2)
+check("B11(c): one street name in two ZIPs is two locations",
+      locs(("100", "Example Ave"), ("100", "Example Ave", "28298")) == 2)
+check("B11(c): a record with no address key adds none", locs(("100", "Example Ave"), ("200", "Sample St", "")) == 1)
+check("B11(c): a no-number record adds none beside a numbered record on its key",
+      locs(("100", "Example Ave"), ("", "Example Ave")) == 1)
+check("B11(c): a no-number record alone on its key is a location", locs(("100", "Example Ave"), ("", "Sample St")) == 2)
+check("B11(c), ruling 2026-12-20: two no-number records alone on one key are 1 location",
+      locs(("", "Example Ave"), ("", "Example Ave")) == 1)
+_mixed = [rec("t:1", "100", websites=_dom), rec("t:2", "", websites=_bdom)]
+check("B11(c): a numbered record with another domain does not cancel a no-number record",
+      sm.domain_location_counts(_mixed) == {_wd: 1, "morquandelexample.com": 1})
+check("B11(c): the linking limit still counts records (3 records, 2 locations)",
+      sm.frame_shared_domains([rec("t:1", "100", websites=_dom), rec("t:2", "100", websites=_dom),
+                               rec("t:3", "200", street="Sample St", websites=_dom)]) == frozenset({_wd}))
 
 # ================================================================== misc
 recs = [rec("t:1", "100"), rec("t:2", ""), rec("t:3", "104"), rec("t:4", "100", street="Sample St"),

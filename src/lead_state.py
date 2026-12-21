@@ -134,7 +134,7 @@ INTAKE_AT_NAME = "INTAKE_AT_NAME"                       # "@" in the name (intak
 INTAKE_DENYLIST = "INTAKE_DENYLIST"                     # Place ID denylist (intake.skip_reason)    NOT_INDEPENDENT
 INTAKE_CLOSED = "INTAKE_CLOSED"                         # operating_status = permanently_closed    NOT_OPERATING
 INTAKE_BRAND = "INTAKE_BRAND"                           # brand name or wikidata present           NOT_INDEPENDENT
-INTAKE_SHARED_DOMAIN = "INTAKE_SHARED_DOMAIN"           # key domain on 4 or more frame records    NOT_INDEPENDENT
+INTAKE_SHARED_DOMAIN = "INTAKE_SHARED_DOMAIN"           # key domain at 3 or more locations        NOT_INDEPENDENT
 INTAKE_DUPLICATE_ADDRESS = "INTAKE_DUPLICATE_ADDRESS"   # B6 address group member                  DUPLICATE_ADDRESS
 INTAKE_REASONS = (INTAKE_AT_NAME, INTAKE_DENYLIST, INTAKE_CLOSED, INTAKE_BRAND, INTAKE_SHARED_DOMAIN,
                   INTAKE_DUPLICATE_ADDRESS)

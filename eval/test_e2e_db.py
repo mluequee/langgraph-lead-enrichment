@@ -90,6 +90,7 @@ check("guard: requests.post raises", raises_blocked(lambda: requests.post("https
 sys.path.insert(0, SRC)
 import e2e_db as db  # noqa: E402
 import lead_state as ls  # noqa: E402
+import source_intake  # noqa: E402
 import source_match as sm  # noqa: E402
 import source_overture as so  # noqa: E402
 
@@ -488,22 +489,24 @@ check("view: name_scan_business_names holds one row per stored business name",
 W, B, S, Y, Z = ("https://www.wexadorn-example.com/", "https://brivatto-example.com/", "https://selmuric-example.com/",
                  "https://yorvantel-example.com/", "https://zanquiver-example.com/")
 BOOKSY = "https://booksy.com/a-example"
-DOM = [  # (id, websites); every lead has the same invented name, only the domains matter here
-    *[(f"dw{i}", (W, BOOKSY)) for i in range(1, 5)],         # W on 4 frame records (booksy on them too)
-    *[(f"db{i}", (B,)) for i in range(1, 4)],                # B on 3
-    ("ds1", (S,)),                                           # S on 1
-    ("dy1", (Y,)),                                           # Y on 2 (dy1 and dtwo)
-    ("dtwo", (Y, Z)),                                        # two key domains: Y on 2, Z on 1 -> max 2 (not 3)
-    ("dp1", (BOOKSY,)),                                      # a shared platform only -> 0 (booksy is on 5 records)
-    ("dn1", ()),                                             # no website -> 0
+DOM = [  # (id, websites, street); every lead has the same invented name, only domains and locations matter here
+    *[(f"dw{i}", (W, BOOKSY), f"40{i} Example Ave") for i in range(1, 5)],   # W at 4 locations (booksy on them too)
+    ("db1", (B,), "411 Example Ave"),                        # B on 3 records at 2 locations (db3 repeats db1's)
+    ("db2", (B,), "412 Example Ave"),
+    ("db3", (B,), "411 Example Avenue"),
+    ("ds1", (S,), "421 Example Ave"),                        # S at 1
+    ("dy1", (Y,), "431 Example Ave"),                        # Y at 2 (dy1 and dtwo)
+    ("dtwo", (Y, Z), "432 Example Ave"),                     # two key domains: Y at 2, Z at 1 -> max 2 (not 3)
+    ("dp1", (BOOKSY,), "441 Example Ave"),                   # a shared platform only -> 0 (booksy is at 5 locations)
+    ("dn1", (), "451 Example Ave"),                          # no website -> 0
 ]
-DOM_OUT = ("dout", (W,))                                     # same area, not in the latest frame
-DOM_OTHER = ("dother", (W,))                                 # another area with its own run
+DOM_OUT = ("dout", (W,), "461 Example Ave")                  # same area, not in the latest frame
+DOM_OTHER = ("dother", (W,), "471 Example Ave")              # another area with its own run
 dm = new_db("domains.db")
-_dom_rs = rowsets([raw(i, NAME2, "400 Example Ave", websites=w) for i, w in DOM])
+_dom_rs = rowsets([raw(i, NAME2, s, websites=w) for i, w, s in DOM])
 _dom_keys = [rs["lead"]["lead_key"] for rs in _dom_rs]
-load(dm, _dom_rs + rowsets([raw(*DOM_OUT[:1], NAME2, "400 Example Ave", websites=DOM_OUT[1])]), "run-d1", "dom_area")
-load(dm, rowsets([raw(*DOM_OTHER[:1], NAME2, "400 Example Ave", websites=DOM_OTHER[1])]), "run-o1", "other_area")
+load(dm, _dom_rs + rowsets([raw(DOM_OUT[0], NAME2, DOM_OUT[2], websites=DOM_OUT[1])]), "run-d1", "dom_area")
+load(dm, rowsets([raw(DOM_OTHER[0], NAME2, DOM_OTHER[2], websites=DOM_OTHER[1])]), "run-o1", "other_area")
 check("domain count: before any overture run every lead counts 0",
       all(db.domain_frame_count(dm, k) == 0 for k in _dom_keys))
 
@@ -522,15 +525,19 @@ check("domain count: latest_overture_run_id picks the area's latest run",
       db.latest_overture_run_id(dm, "dom_area") == "run-d1" and db.latest_overture_run_id(dm, "other_area") == "run-o1"
       and db.latest_overture_run_id(dm, "no_area") is None)
 _dc = {k[4:]: db.domain_frame_count(dm, k) for k in _dom_keys + ["ovt:dout", "ovt:dother"]}
-check("domain count: 4 records carry the domain -> 4", all(_dc[f"dw{i}"] == 4 for i in range(1, 5)))
-check("domain count: 3 records -> 3", all(_dc[f"db{i}"] == 3 for i in range(1, 4)))
+check("domain count: 4 locations carry the domain -> 4", all(_dc[f"dw{i}"] == 4 for i in range(1, 5)))
+check("domain count: 3 records at 2 locations -> 2 (B11(c): a duplicate record counts once)",
+      all(_dc[f"db{i}"] == 2 for i in range(1, 4)))
 check("domain count: 1 record -> 1", _dc["ds1"] == 1)
 check("domain count: two key domains -> the maximum (2), not the sum", _dc["dtwo"] == 2 and _dc["dy1"] == 2)
-check("domain count: a shared platform only -> 0 (though on 5 frame records)", _dc["dp1"] == 0)
+check("domain count: a shared platform only -> 0 (though at 5 locations)", _dc["dp1"] == 0)
 check("domain count: no website -> 0", _dc["dn1"] == 0)
 check("domain count: only the latest frame counts; a non-member is counted against it (4, not 5)", _dc["dout"] == 4)
 check("domain count: another area's frame is separate (1)", _dc["dother"] == 1)
-check("domain count: counting is source_match's (frame_shared_domains limit 3 on the same records)",
+check("domain count: counting is source_match.domain_location_counts over the frame's match records",
+      all(_dc[k[4:]] == max([sm.domain_location_counts(db.match_records(dm, _dom_keys))[sm.registered_domain(u)]
+                             for u in w if u != BOOKSY] or [0]) for k, (_, w, _s) in zip(_dom_keys, DOM)))
+check("domain count: the B2(b)/B6(b) linking limit is separate and still counts records (db* is on 3)",
       sm.frame_shared_domains([{"domains": json.loads(db.read_rows(dm, k)["lead"]["root_domain"])} for k in _dom_keys])
       == frozenset({"wexadorn-example.com", "brivatto-example.com", "booksy.com"}))
 _stw = db.lead_to_state(dm, "ovt:dw1", "g", "c")
@@ -544,13 +551,13 @@ check("domain count: never in attrs_json", all("domain_frame_count" not in json.
 _hash_before = dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall())
 _frame_run(dm, "run-d2", "dom_area", [k for k in _dom_keys if k != "ovt:dw4"], "2026-12-12T00:00:00Z")
 _stw2 = db.lead_to_state(dm, "ovt:dw1", "g", "c")
-check("domain count: a new frame without one W record -> 3", _stw2["source_attrs"]["domain_frame_count"] == 3)
+check("domain count: a new frame without one W location -> 3", _stw2["source_attrs"]["domain_frame_count"] == 3)
 check("domain count: changing the frame leaves every stored content_sha256 unchanged",
       dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall()) == _hash_before)
 check("domain count: the recomputed hash from the state equals the stored one with either count",
       db.state_to_rows(_stw)["lead"]["content_sha256"] == db.state_to_rows(_stw2)["lead"]["content_sha256"]
       == _hash_before["ovt:dw1"])
-_again = load(dm, rowsets([raw(i, NAME2, "400 Example Ave", websites=w) for i, w in DOM]), "run-d3", "dom_area")
+_again = load(dm, rowsets([raw(i, NAME2, s, websites=w) for i, w, s in DOM]), "run-d3", "dom_area")
 check(f"domain count: a second load is unchanged {len(DOM)}, updated 0, inserted 0",
       (_again["unchanged"], _again["updated"], _again["inserted"]) == (len(DOM), 0, 0)
       and dict(dm.execute("SELECT lead_key, content_sha256 FROM leads").fetchall()) == _hash_before)
@@ -559,17 +566,17 @@ check("domain count: a missing lead raises KeyError", isinstance(raises(lambda: 
 
 
 # ================================================================================== 8c. the area frame (union)
-def _old_domain_count(conn, lead_key):
-    """domain_frame_count as it was before part 4B (latest overture frame only): the Charlotte reference."""
+def _overture_only_count(conn, lead_key):
+    """domain_frame_count over the latest overture frame only (no option C members): the Charlotte reference."""
     row = conn.execute("SELECT area, root_domain FROM leads WHERE lead_key = ?", (lead_key,)).fetchone()
     keys = {d for d in (sm.key_domain(x) for x in json.loads(row["root_domain"] or "[]")) if d}
     run_id = db.latest_overture_run_id(conn, row["area"]) if keys else None
     if run_id is None:
         return 0
-    recs = [{"domains": json.loads(r[0] or "[]")} for r in conn.execute(
-        "SELECT l.root_domain FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
-        "WHERE f.run_id = ? AND l.area = ?", (run_id, row["area"]))]
-    c = sm.domain_record_counts(recs)
+    recs = db.match_records(conn, [r[0] for r in conn.execute(
+        "SELECT l.lead_key FROM frame_members f JOIN leads l ON l.lead_key = f.lead_key "
+        "WHERE f.run_id = ? AND l.area = ?", (run_id, row["area"]))])
+    c = sm.domain_location_counts(recs)
     return max(c.get(d, 0) for d in keys)
 
 
@@ -578,7 +585,7 @@ check("union, no option_c run: the frame is the latest overture run's frame (sam
       db.union_frame_keys(dm, "dom_area") == db.frame_keys(dm, db.latest_overture_run_id(dm, "dom_area"))
       and db.option_c_run_ids(dm, "dom_area") == [])
 check("union, no option_c run: every domain count equals the overture-only count (Charlotte unchanged)",
-      all(db.domain_frame_count(dm, k) == _old_domain_count(dm, k) for k in _all_dm + ["ovt:dother"]))
+      all(db.domain_frame_count(dm, k) == _overture_only_count(dm, k) for k in _all_dm + ["ovt:dother"]))
 check("union: an area with no run at all has an empty frame", db.union_frame_keys(dm, "no_area") == [])
 check("union: overture_run_id picks that run's frame instead of the latest",
       db.union_frame_keys(dm, "dom_area", "run-old") == sorted(_dom_keys + ["ovt:dout"]))
@@ -587,10 +594,15 @@ un = new_db("union.db")
 _u_rs = rowsets([raw(i, NAME2, f"{n} Example Ave", phones=(f"+170455505{n - 500:02d}",), websites=w)
                  for n, (i, w) in enumerate(
     (("un1", (W,)), ("un2", (W,)), ("un3", (B,))), start=500)])
-_gpl_fields = lambda w: {"business_name": ls.source_field(NAME3, "option_c_site", w, DAY1, NAME3),        # noqa: E731
-                         "website": ls.source_field(w, "option_c_site", w, DAY1, w)}
-_g1 = db.rows_from_option_c("fakepid-0001", _gpl_fields(W), attrs={"venue": None})
-_g2 = db.rows_from_option_c("fakepid-0002", _gpl_fields(S))
+
+
+def _gpl_fields(w, street):
+    return {n: ls.source_field(v, "option_c_site", w, DAY1, v) for n, v in (
+        ("business_name", NAME3), ("website", w), ("address", street), ("postal_code", "28299"))}
+
+
+_g1 = db.rows_from_option_c("fakepid-0001", _gpl_fields(W, "510 Example Ave"), attrs={"venue": None})
+_g2 = db.rows_from_option_c("fakepid-0002", _gpl_fields(S, "512 Example Ave"))
 check("rows_from_option_c: lead key gpl:<id>, source option_c, place_id set, no release or license",
       (_g1["lead"]["lead_key"], _g1["lead"]["source"], _g1["lead"]["place_id"], _g1["lead"]["overture_release"],
        _g1["lead"]["source_license"]) == ("gpl:fakepid-0001", "option_c", "fakepid-0001", None, None)
@@ -618,9 +630,9 @@ check("union: the overture frame plus the members of EVERY option_c run of the a
       db.union_frame_keys(un, "ua") == sorted(_ovt_only + ["gpl:fakepid-0001", "gpl:fakepid-0002"])
       and db.option_c_run_ids(un, "ua") == ["u-oc1", "u-oc2", "u-oc3"])
 check("union: another area's option_c run is not in the frame", "ovt:dother-x" not in db.union_frame_keys(un, "ua"))
-check("domain count over the union: 2 Overture records + 1 gpl: lead -> 3 (overture-only would say 2)",
+check("domain count over the union: 2 Overture locations + 1 gpl: location -> 3 (overture-only would say 2)",
       db.domain_frame_count(un, "ovt:un1") == 3 == db.domain_frame_count(un, "gpl:fakepid-0001")
-      and _old_domain_count(un, "ovt:un1") == 2)
+      and _overture_only_count(un, "ovt:un1") == 2)
 check("overture_match_records: the Overture leads of the latest overture frame only, as match records",
       [r["key"] for r in db.overture_match_records(un, "ua")] == sorted(_up["keys"])
       and db.overture_match_records(un, "no_area") == [])
@@ -663,6 +675,59 @@ check("known_place_ids and held_lead_keys: leads.place_id plus option_c_links; t
       db.known_place_ids(un) == {"fakepid-0001", "fakepid-0002", "fakepid-0003", "fakepid-0009"}
       and db.held_lead_keys(un) == {"ovt:un1"})
 check("union: the schema version is unchanged (1)", db.schema_version(un) == 1 == db.SCHEMA_VERSION)
+
+# ================================================================================== 8d. B11(c): locations, not records
+LOC = [  # (id, domain word, street, postcode); the words are coined (git grep -ic: 0 tracked files each)
+    ("la1", "tavrisketh", "600 Example Ave", "28299"),       # two locations plus one duplicate record -> 2
+    ("la2", "tavrisketh", "600 Example Avenue, Suite 4", "28299"),
+    ("la3", "tavrisketh", "610 Example Ave", "28299"),
+    ("lb1", "plondvarrow", "620 Example Ave", "28299"),      # three distinct locations -> 3
+    ("lb2", "plondvarrow", "630 Example Ave", "28299"),
+    ("lb3", "plondvarrow", "620 Sample St", "28299"),
+    ("lc1", "grenquivash", "640 Example Ave", "28299"),      # two locations, a no-number record beside one -> 2
+    ("lc2", "grenquivash", "650 Sample St", "28299"),
+    ("lc3", "grenquivash", "Example Ave", "28299"),
+    ("ld1", "velmoricant", "660 Example Ave", "28299"),      # two locations, a no-number record on its own street -> 3
+    ("ld2", "velmoricant", "670 Example Ave", "28299"),
+    ("ld3", "velmoricant", "Sample St", "28299"),
+    ("le1", "dostraphine", "680 Example Ave", "28299"),      # two locations, a record with no ZIP (no key) -> 2
+    ("le2", "dostraphine", "690 Example Ave", "28299"),
+    ("le3", "dostraphine", "700 Sample St", None),
+    ("lf1", "skarvelund", "Harbor Rd", "28299"),             # two no-number records alone on one street -> 1
+    ("lf2", "skarvelund", "Harbor Road", "28299"),
+    *[(f"lp{i}", None, f"7{i}0 Example Ave", "28299") for i in range(1, 5)],     # a shared platform at 4 locations
+]
+
+
+def _loc_raw(id_, word, street, zip_):
+    r = raw(id_, NAME2, street, websites=(f"https://{word}-example.com/" if word else BOOKSY,))
+    r["addresses"][0]["postcode"] = zip_
+    return r
+
+
+lc = new_db("locations.db")
+_loc_rs = rowsets([_loc_raw(*x) for x in LOC])
+load(lc, _loc_rs, "run-l1", "loc_area")
+_frame_run(lc, "run-l1", "loc_area", [rs["lead"]["lead_key"] for rs in _loc_rs], "2026-12-19T00:00:00Z")
+_lk = {x[0]: "ovt:" + x[0] for x in LOC}
+_lcount = {i: db.domain_frame_count(lc, k) for i, k in _lk.items()}
+_shared_skip = {i: ls.INTAKE_SHARED_DOMAIN in source_intake.decide(db.lead_to_state(lc, k, "g", "c"))["reasons"]
+                for i, k in _lk.items()}
+
+
+def _loc_case(label, prefix, want, skipped):
+    ids = [i for i in _lk if i.startswith(prefix)]
+    check(f"B11(c): {label} -> {want}, shared-domain skip {skipped}",
+          all(_lcount[i] == want and _shared_skip[i] is skipped for i in ids) and len(ids) >= 2)
+
+
+_loc_case("two locations plus one duplicate record", "la", 2, False)
+_loc_case("three distinct locations", "lb", 3, True)
+_loc_case("two locations plus a no-number record on one of their streets", "lc", 2, False)
+_loc_case("two locations plus a no-number record on another street", "ld", 3, True)
+_loc_case("two locations plus a record with no address key", "le", 2, False)
+_loc_case("two no-number records alone on one street (ruling 2026-12-20)", "lf", 1, False)
+_loc_case("a shared platform at four locations", "lp", 0, False)
 
 # ================================================================================== 9. no names in output, no DuckDB
 _tree = ast.parse(open(os.path.join(SRC, "e2e_db.py"), encoding="utf-8").read())
