@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start.
 
 ---
 
@@ -393,6 +393,24 @@ B11(b), option C matching. B2(a) and B2(b) match a find to an Overture lead only
 B11(c), intake. The B8 shared-domain rule becomes: root domain at 3 or more distinct locations in the frame -> NOT_INDEPENDENT (was 4 or more frame records), matching Appendix A2 test 3. A location is an address key plus a street number, so duplicate records of one location count once. A record with no address key adds no location, and a record with no street number adds none when another record with that domain has the same address key. Shared platforms stay excluded as before. The separate limit in B2(b) and B6(b), a domain on 3 or more frame records never links two records, still counts records and is unchanged.
 
 B11(d), Charlotte relabel. L2 is rechecked under Appendix A2 on all 45 rows, so the whole sample uses one definition. L1 is relabeled only on the rows labeled L1 unsure in the frozen worksheet; every other row keeps its frozen L1 label. This pass is not blind: the phase 2 result, including which rules skipped qualified leads, had been seen. The version 2 result says so and gives the number of L1 and L2 labels that changed. The relabeled worksheet is frozen as a new file (version 2) with its own hash; the version 1 worksheet and FREEZE.txt are kept unchanged. Labels known to be wrong in version 1 before this amendment are disclosed with the version 2 result: one L1 unsure row is a closure at another address (L1 no), one has recent own-site and Google reviews (L1 yes), one is a single barber (L2 not qualified, NOT_INDEPENDENT).
+
+## Amendment 2026-12-21: B12 (after the phase 2 version 2 result)
+
+Disclosure. This amendment was written after the version 2 Charlotte dev result was seen (`eval/E2E_DEV_RESULT_PHASE2_V2.md`, tag `e2e-phase2-v2-recorded`: G1, G2, G3 and G6 pass, G4 and G5 fail). Both phase 2 results stand as recorded. No gate, label, fit definition or source query is changed, and phase 2 is not rerun or rescored. The labeler confirmed on 2026-12-21 that the version 2 labels stand. From the recorded counts, B12(b) is known to raise the kept leads on the Charlotte frame from 363 to 408 of 440.
+
+### B12. What goes forward from phase 2 (applies B8; adds to B9)
+
+B12(a), intake rules that go forward. Two rules skipped no lead that L2 calls qualified, in both results, and stay as intake skips: operating_status = permanently_closed -> NOT_OPERATING, and brand present -> NOT_INDEPENDENT. The brand rule flagged no lead in the sample, so its eligibility rests on no observed case.
+
+B12(b), intake rules that do not go forward. Three rules each skipped at least one lead that L2 calls qualified, in both results: the src/intake.py rule ("@" in the name, and the Place ID denylist, measured as one rule), the shared-domain rule (B11(c)) and the B6 address-group rule. Under B8 they do not go forward. From this amendment on they skip no lead in the lead graph, in any area. src/intake.py itself is not changed and stays under the D8 frozen check; Get Persons' own batch runs still use it.
+
+B12(c), flags. The three rules are still evaluated and recorded on each lead as flags, for counts only. A flag never skips a lead, sets its route or decides its qualification. A later stage may not turn a flag back into a skip or a "not qualified" on its own; that decision needs public evidence under Appendix A2.
+
+B12(d), how to read G4 after this. With the three rules removed, intake skips no qualified lead in the Charlotte 45 by construction, because the rules were removed on that same sample. That is never reported as a G4 pass. G4 stays recorded as FAIL. The Nashville count of skipped leads that truth calls qualified (section 6) is the first independent measure.
+
+B12(e), G5 and the start of phase 3. G5 stays recorded as FAIL: observed source precision 25/40 = 62.5% against a cut of 80%. It is a stated limit of the Overture source on this data and is not tuned around. Phase 2 stopped and closed under B9 and the one-cycle rule. B9 does not say whether the next phase may start; this amendment says it may, with G4 and G5 on record as failed. Any later result that depends on the source states the 62.5%. Nashville source precision is reported as measured.
+
+B12(f), known consequences, to be settled by dated amendment before the `e2e-sealed-run` tag. (1) Chain locations and duplicate records now reach the later stages. Appendix C states how test 3 is decided from public evidence. Appendix E or F states how two records of one shop are kept from being delivered twice. (2) Appendix A2 says that of two records at one address for one shop neither counts, but the worksheet does not show the labeler that a second record exists. The Nashville labeling instructions state how such a row is labeled.
 
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
