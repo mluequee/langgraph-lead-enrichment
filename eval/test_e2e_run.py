@@ -174,12 +174,14 @@ ROWS = [
     row("er-dup2", N_DUP, "300 Harbor Road", "+17045550622"),
 ]
 KEYS = sorted("ovt:" + r[0] for r in ROWS)
-KEEP = {"ovt:er-k1", "ovt:er-k2", "ovt:er-temp"}
-WANT_REASONS = {"ovt:er-at": [ls.INTAKE_AT_NAME], "ovt:er-deny": [ls.INTAKE_DENYLIST],
-                "ovt:er-closed": [ls.INTAKE_CLOSED], "ovt:er-brand": [ls.INTAKE_BRAND],
-                **{f"ovt:er-sh{i}": [ls.INTAKE_SHARED_DOMAIN] for i in range(1, 5)},
-                "ovt:er-dup1": [ls.INTAKE_DUPLICATE_ADDRESS], "ovt:er-dup2": [ls.INTAKE_DUPLICATE_ADDRESS],
-                **{k: [] for k in KEEP}}
+# Protocol B12: only closed and brand skip; at-name, denylist, shared domain and duplicate address are flags only.
+WANT_REASONS = {"ovt:er-closed": [ls.INTAKE_CLOSED], "ovt:er-brand": [ls.INTAKE_BRAND]}
+WANT_FLAGS = {"ovt:er-at": [ls.INTAKE_AT_NAME], "ovt:er-deny": [ls.INTAKE_DENYLIST],
+              **{f"ovt:er-sh{i}": [ls.INTAKE_SHARED_DOMAIN] for i in range(1, 5)},
+              "ovt:er-dup1": [ls.INTAKE_DUPLICATE_ADDRESS], "ovt:er-dup2": [ls.INTAKE_DUPLICATE_ADDRESS]}
+KEEP = set(KEYS) - set(WANT_REASONS)                 # 11: the 3 plain leads and the 8 flagged ones
+WANT_REASONS = {k: WANT_REASONS.get(k, []) for k in KEYS}
+WANT_FLAGS = {k: WANT_FLAGS.get(k, []) for k in KEYS}
 
 
 def captured(fn, keep=ALL_OUT):
@@ -274,17 +276,18 @@ gr = rows_for("graph-test-full")
 check("full run: exit 0", exc is None and rc == 0)
 check("full run: graph_results rows equal the lead count (13), one per frame lead", len(gr) == 13
       and sorted(gr) == KEYS)
-check("full run: the stub owner was called once per kept lead and never for a skipped one",
-      stub.calls == {k: 1 for k in KEEP})
+check("full run: the stub owner was called once per kept lead (flagged ones included) and never for a skipped one",
+      stub.calls == {k: 1 for k in KEEP} and len(KEEP) == 11)
 check("full run: the checkpoint file is <data folder>/checkpoints/<graph run id>.sqlite",
       os.path.isfile(os.path.join(D, "checkpoints", "graph-test-full.sqlite")))
 _ok = True
 for k, r in gr.items():
     it = json.loads(r["intake_json"])
     want = WANT_REASONS[k]
-    _ok &= it == {"decision": "skip" if want else "keep", "reasons": want}
+    _ok &= it == {"decision": "skip" if want else "keep", "reasons": want, "flags": WANT_FLAGS[k]}
     _ok &= json.loads(r["reason_codes_json"]) == want
-check("full run: every lead's stored intake decision and reason codes are the planted ones", _ok)
+check("full run: every lead's stored intake (decision, reasons, flags) and reason codes are the planted ones; "
+      "flags are never reason codes", _ok)
 check("full run: every lead ends status ok with route None",
       all(r["status"] == "ok" and r["route"] is None for r in gr.values()))
 check("full run: skipped leads have qualify, owner and contact 'skipped'; kept leads ran them",
@@ -293,14 +296,25 @@ check("full run: skipped leads have qualify, owner and contact 'skipped'; kept l
           for k, r in gr.items()))
 check("full run: code_commit is git rev-parse HEAD (as source_job records it)",
       bool(HEAD) and {r["code_commit"] for r in gr.values()} == {HEAD})
-check("full run: counts line (13 leads, keep 3, skip 10, no decision 0)",
-      "leads 13   intake keep 3   skip 10   no decision 0" in out)
-check("full run: skips by reason counted (1, 1, 1, 1, 4, 2)",
-      "skips by reason (a lead counts under each of its reasons): INTAKE_AT_NAME 1   INTAKE_DENYLIST 1   "
-      "INTAKE_CLOSED 1   INTAKE_BRAND 1   INTAKE_SHARED_DOMAIN 4   INTAKE_DUPLICATE_ADDRESS 2" in out)
+check("full run: counts line (13 leads, keep 11, skip 2, no decision 0)",
+      "leads 13   intake keep 11   skip 2   no decision 0" in out)
+check("full run: skips by reason counts real skips only (closed 1, brand 1)",
+      "skips by reason (a lead counts under each of its reasons): INTAKE_CLOSED 1   INTAKE_BRAND 1\n" in out)
 check("full run: skips by primary reason counted the same (one reason each here)",
-      "skips by primary reason: INTAKE_AT_NAME 1   INTAKE_DENYLIST 1   INTAKE_CLOSED 1   INTAKE_BRAND 1   "
-      "INTAKE_SHARED_DOMAIN 4   INTAKE_DUPLICATE_ADDRESS 2" in out)
+      "skips by primary reason: INTAKE_CLOSED 1   INTAKE_BRAND 1\n" in out)
+check("full run: flags by reason on their own line (1, 1, 4, 2)",
+      "flags by reason (B12: flags never skip; a lead counts under each of its flags): INTAKE_AT_NAME 1   "
+      "INTAKE_DENYLIST 1   INTAKE_SHARED_DOMAIN 4   INTAKE_DUPLICATE_ADDRESS 2\n" in out)
+_sm = e2e_run.summarize([
+    {"intake": {"decision": "skip", "reasons": [ls.INTAKE_CLOSED], "flags": [ls.INTAKE_AT_NAME]}, "status": "ok"},
+    {"intake": {"decision": "keep", "reasons": [], "flags": [ls.INTAKE_AT_NAME, ls.INTAKE_SHARED_DOMAIN]},
+     "status": "ok"},
+    {"intake": {"decision": "skip", "reasons": [ls.INTAKE_BRAND]}, "status": "ok"},        # no flags key
+    {"intake": None, "status": "error"}])
+check("summarize: flags counted on kept and skipped leads alike, skips only from reasons, a missing flags key is 0",
+      _sm["keep"] == 1 and _sm["skip"] == 2 and _sm["intake_none"] == 1
+      and _sm["skips_by_reason"] == {ls.INTAKE_CLOSED: 1, ls.INTAKE_BRAND: 1}
+      and _sm["flags_by_reason"] == {ls.INTAKE_AT_NAME: 2, ls.INTAKE_SHARED_DOMAIN: 1})
 check("full run: status counts and rows written printed", "status: ok 13" in out
       and "graph_results rows written 13" in out and "graph run id graph-test-full" in out)
 
@@ -385,8 +399,9 @@ rc, out, exc = run(["--area", AREA, "--keys-file", KF3, "--graph-run-id", "graph
 gs = rows_for("graph-test-subset")
 check("keys file: only its 3 leads run and are written (blank line and spaces ignored)",
       rc == 0 and sorted(gs) == ["ovt:er-at", "ovt:er-closed", "ovt:er-k1"])
-check("keys file: the stub owner ran for the kept lead only", stub3.calls == {"ovt:er-k1": 1})
-check("keys file: counts line (3 leads, keep 1, skip 2)", "leads 3   intake keep 1   skip 2" in out)
+check("keys file: the stub owner ran for the kept leads only (the flagged '@' lead is kept)",
+      stub3.calls == {"ovt:er-k1": 1, "ovt:er-at": 1})
+check("keys file: counts line (3 leads, keep 2, skip 1)", "leads 3   intake keep 2   skip 1" in out)
 
 KF4 = os.path.join(TMP, "keys_one.txt")
 with open(KF4, "w", encoding="utf-8") as fh:
@@ -463,11 +478,12 @@ gu = rows_for("graph-test-union")
 check("union run: exit 0, graph_results for all 15 leads (Overture and gpl:)",
       exc is None and rc == 0 and sorted(gu) == sorted(KEYS + GPL_KEYS) and "graph_results rows written 15" in out)
 check("union run: both gpl: leads kept by intake (the one with no business name too) and run through the owner stub",
-      all(json.loads(gu[k]["intake_json"]) == {"decision": "keep", "reasons": []} for k in GPL_KEYS)
+      all(json.loads(gu[k]["intake_json"]) == {"decision": "keep", "reasons": [], "flags": []} for k in GPL_KEYS)
       and stub_oc.calls == {k: 1 for k in sorted(KEEP) + GPL_KEYS})
 check("union run: the Overture leads' stored decisions are unchanged by the gpl: leads",
-      all(json.loads(gu[k]["intake_json"])["reasons"] == WANT_REASONS[k] for k in KEYS))
-check("union run: counts line (15 leads, keep 5, skip 10)", "leads 15   intake keep 5   skip 10   no decision 0" in out)
+      all(json.loads(gu[k]["intake_json"])["reasons"] == WANT_REASONS[k]
+          and json.loads(gu[k]["intake_json"])["flags"] == WANT_FLAGS[k] for k in KEYS))
+check("union run: counts line (15 leads, keep 13, skip 2)", "leads 15   intake keep 13   skip 2   no decision 0" in out)
 
 # ================================================================================== 4. output: counts only
 _all = "\n".join(ALL_OUT).lower()

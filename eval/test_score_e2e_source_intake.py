@@ -1,7 +1,9 @@
 """Free checks for eval/score_e2e_source_intake.py. Offline (e2e_offline guard, which tests itself). The synthetic
 area of e2e_score_fixtures is loaded twice, a 14-lead sample is labelled two ways (scenario A: every computable gate
 passes; scenario B: G4 and G5 fail), frozen with e2e_freeze, and run through src/e2e_run.py with the stub owner.
-Every number below was worked out by hand from the planted labels. Outputs go to a scratch folder under data/
+The scenarios are scored on a pre-B12 copy of that run (intake with no "flags" key, as the code before protocol B12
+wrote it) and must give the numbers they gave before B12; the run itself (intake with "flags") is scored in the B12
+section. Every number below was worked out by hand from the planted labels. Outputs go to a scratch folder under data/
 (gitignored) and a temp folder; both are removed. Prints check names and counts only.
 
     python eval/test_score_e2e_source_intake.py
@@ -30,7 +32,8 @@ import e2e_db                                     # noqa: E402
 import e2e_fixtures as fx                         # noqa: E402
 import e2e_freeze as fz                           # noqa: E402
 import e2e_run                                    # noqa: E402
-import make_e2e_g6_review as g6                   # noqa: E402
+import lead_state as ls                           # noqa: E402
+import make_e2e_g6_review as g6                  # noqa: E402
 import make_e2e_worksheet as mw                   # noqa: E402
 import score_e2e_source_intake as sc              # noqa: E402
 
@@ -94,6 +97,26 @@ try:
                                                       "gr-partial"], data_dir=D))
     check("setup: a partial graph run over 3 sample leads", exc is None and rc == 0)
 
+    # A pre-B12 copy of gr-score, "gr-pre": what the code before protocol B12 wrote (every fired rule a skip reason
+    # in the fixed order, no "flags" key). The scenario checks below score it and must give the numbers they gave
+    # before B12; the B12 run gr-score is checked in its own section.
+    def pre_b12(intake):
+        codes = [c for c in ls.INTAKE_REASONS if c in intake["reasons"] or c in intake["flags"]]
+        return {"decision": "skip" if codes else "keep", "reasons": codes}
+
+    cx = sqlite3.connect(DB)
+    n_pre = 0
+    for lk, st_, ro, ij, ss, cc, fa in cx.execute(
+            "SELECT lead_key, status, route, intake_json, stage_status_json, code_commit, finished_at "
+            "FROM graph_results WHERE graph_run_id = 'gr-score'").fetchall():
+        old = pre_b12(json.loads(ij))
+        cx.execute("INSERT INTO graph_results VALUES ('gr-pre', ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (lk, st_, ro, e2e_db.canonical_json(old), e2e_db.canonical_json(old["reasons"]), ss, cc, fa))
+        n_pre += 1
+    cx.commit()
+    cx.close()
+    check("setup: gr-pre holds 14 pre-B12 rows (no flags key)", n_pre == 14)
+
     def scenario(name, labels):
         """A folder with sample.json, a labelled worksheet and FREEZE.txt (written by e2e_freeze --freeze)."""
         d = os.path.join(SD, name)
@@ -120,7 +143,7 @@ try:
                                                      "--sample", sp, "--freeze-file", fzp]))
         return {"dir": d, "sample": sp, "ws": ws, "freeze": fzp, "frozen": rc == 0}
 
-    def args(sc_, out, graph_run="gr-score", db=None, lit=None, g6res=None, g6book=None):
+    def args(sc_, out, graph_run="gr-pre", db=None, lit=None, g6res=None, g6book=None):
         return ["--area", "charlotte_dev", "--graph-run", graph_run, "--parquet", lit or LIT, "--db", db or DB,
                 "--sample", sc_["sample"], "--worksheet", sc_["ws"], "--freeze-file", sc_["freeze"],
                 "--g6-result", g6res or os.path.join(sc_["dir"], "G6_RESULT.txt"),
@@ -236,6 +259,43 @@ try:
     ]:
         check(f"B: {label}", want in out)
 
+    # ======================================================================== the B12 run (intake has "flags")
+    # gr-score was made by the current code: only closed and brand skip; at, deny, sh1, sh2 and dup1 are flagged and
+    # kept. G4 is never PASS or FAIL for such a run (B12(d)) and is left out of the failure list.
+    G4_B12 = "not computed under B12(d), recorded as FAIL"
+    check("B12: the scorer's G4 text is the protocol's", sc.G4_B12 == G4_B12)
+    rc, out, exc = run_scorer(*args(A, "A_b12", graph_run="gr-score"))
+    check("B12 A: exit 0 (G4 not computed, every other computable gate passes)", exc is None and rc == 0)
+    for label, want in [
+        ("intake keep / skip", "intake: keep 12   skip 2   no decision 0"),
+        ("qualified base rate over kept leads",
+         "qualified base rate (kept leads, unsure in the denominator): 4/12 = 33.3%"),
+        ("skips by reason: real skips only", "skips by reason (a lead counts under each reason): INTAKE_CLOSED 1   "
+                                             "INTAKE_BRAND 1\n"),
+        ("skips by primary reason", "skips by primary reason: INTAKE_CLOSED 1   INTAKE_BRAND 1\n"),
+        ("skipped by L2", "skipped by L2: qualified 0   not qualified 2   unsure 0"),
+        ("G4 line says not computed", f"G4 skipped leads with L2 qualified: 0   {G4_B12}   (L2 unsure among skips: 0)"),
+        ("rule shared domain counted from flags", "  shared domain                 2   0/1/1            2/0/0"),
+        ("rule duplicate address counted from flags", "  duplicate address             1   0/1/0            1/0/0"),
+        ("rule at-name/denylist counted from flags", "  at-name/denylist              2   0/2/0            2/0/0"),
+        ("rule closed counted from reasons", "  closed                        1   0/1/0            0/1/0"),
+        ("reason agreement over the 2 real skips", "primary reason 2 of 2   any reason 2 of 2"),
+        ("G4 in the gate table", f"  G4 {G4_B12}\n  G5 PASS"),
+        ("final line", f"RESULT PASS: every computable gate passes   not computed: G4 {G4_B12}, G6 PENDING, "
+                       "G7 by test"),
+    ]:
+        check(f"B12 A: {label}", want in out)
+    check("B12 A: G4 never printed as PASS or FAIL", "  G4 PASS" not in out and "  G4 FAIL" not in out
+          and "qualified: 0   PASS" not in out)
+    summ = json.load(open(os.path.join(SD, "out", "A_b12", "summary.json"), encoding="utf-8"))
+    check("B12 A: summary.json records G4 as not computed", summ["gates"]["G4"] == G4_B12)
+    rc, out, exc = run_scorer(*args(B, "B_b12", graph_run="gr-score"))
+    check("B12 B: exit 1 on G5 only; G4 (one qualified skip) is not in the failure list",
+          rc == 1 and f"RESULT FAIL: G5   not computed: G4 {G4_B12}, G6 PENDING, G7 by test" in out
+          and f"G4 skipped leads with L2 qualified: 1   {G4_B12}" in out)
+    check("pre-B12 run: G4 still PASS or FAIL (A and B above), never the B12 text",
+          G4_B12 not in out_a)
+
     # ======================================================================== pure gate functions
     check("G5 cut: exactly 80% passes, 79% fails, n=0 fails",
           sc.g5({"yes": 8, "no": 2, "unsure": 5})["pass"] and sc.g5({"yes": 4, "no": 1, "unsure": 0})["pass"]
@@ -245,6 +305,26 @@ try:
     check("G4: unsure skips do not fail it and are not decided",
           sc.g4({Q: 0, NQ: 3, U: 2}) == {"qualified": 0, "decided": 3, "unsure": 2, "pass": True}
           and not sc.g4({Q: 1, NQ: 0, U: 0})["pass"])
+    check("g4_gate: B12 run -> not computed whatever the count; pre-B12 run -> PASS / FAIL",
+          sc.g4_gate({"b12": True, "g4": {"pass": True}}) == sc.G4_B12
+          and sc.g4_gate({"b12": True, "g4": {"pass": False}}) == sc.G4_B12
+          and sc.g4_gate({"b12": False, "g4": {"pass": True}}) == "PASS"
+          and sc.g4_gate({"b12": False, "g4": {"pass": False}}) == "FAIL")
+    _lab = {"x": {sc.L1: "yes", sc.L2: Q, sc.REASON: None}, "y": {sc.L1: "yes", sc.L2: NQ, sc.REASON: "NOT_OPERATING"}}
+    _att = {"x": {}, "y": {}}
+    _old = {"x": {"intake": {"decision": "skip", "reasons": [ls.INTAKE_SHARED_DOMAIN]}},
+            "y": {"intake": {"decision": "skip", "reasons": [ls.INTAKE_CLOSED]}}}
+    _new = {"x": {"intake": {"decision": "keep", "reasons": [], "flags": [ls.INTAKE_SHARED_DOMAIN]}},
+            "y": {"intake": {"decision": "skip", "reasons": [ls.INTAKE_CLOSED], "flags": []}}}
+    so, sn = sc.score(["x", "y"], _lab, _old, _att), sc.score(["x", "y"], _lab, _new, _att)
+    _rule = {r["rule"]: r for r in so["rules"]}, {r["rule"]: r for r in sn["rules"]}
+    check("score: an old-format intake (no flags key) is read as before: 2 skips, G4 fails, not a B12 run",
+          so["skipped"] == 2 and so["g4"]["qualified"] == 1 and not so["b12"])
+    check("score: a flags intake: 1 skip, the flagged lead kept, a B12 run",
+          sn["skipped"] == 1 and sn["kept"] == 1 and sn["g4"]["qualified"] == 0 and sn["b12"])
+    check("score: the candidate rule counts a code in reasons (old) or in flags (new) alike",
+          _rule[0]["shared domain"]["flagged"] == _rule[1]["shared domain"]["flagged"] == 1
+          and not _rule[0]["shared domain"]["b8_eligible"] and not _rule[1]["shared domain"]["b8_eligible"])
 
     # ======================================================================== G6 states
     gb = os.path.join(A["dir"], "g6_review.xlsx")

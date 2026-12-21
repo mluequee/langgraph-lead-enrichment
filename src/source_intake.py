@@ -1,19 +1,23 @@
-"""Phase 2 intake rules on pulled fields (protocol Appendix B8 as amended by B11(c); plan section 7, decisions 8 to 10).
+"""Phase 2 intake rules on pulled fields (protocol Appendix B8 as amended by B11(c) and B12; plan section 7,
+decisions 8 to 10).
 
 decide(state) reads only fields already on the lead state (business_name, place_id, source_attrs): no database, no
-network, no model. Every rule is evaluated; the reasons are listed in this fixed order and the first is the primary:
+network, no model. Every rule is evaluated, in this fixed order:
 
-  1. intake.skip_reason(business_name, place_id), the unchanged frozen rule:
-       "Place ID denylist: ..."  -> INTAKE_DENYLIST
-       intake.AT_SIGN_REASON     -> INTAKE_AT_NAME
-     (skip_reason returns one reason at most; the denylist wins when both apply)
-  2. source_attrs operating_status == "permanently_closed"           -> INTAKE_CLOSED (temporarily_closed is kept)
-  3. source_attrs brand_name or brand_wikidata present              -> INTAKE_BRAND
-  4. source_attrs domain_frame_count >= SHARED_DOMAIN_MIN (3)        -> INTAKE_SHARED_DOMAIN
-     (the count is distinct locations in the frame, not records: B11(c), e2e_db.domain_frame_count)
-  5. source_attrs address_group present (a B6 group member)          -> INTAKE_DUPLICATE_ADDRESS
+  1. FLAG  intake.skip_reason(business_name, place_id), the unchanged frozen rule:
+             "Place ID denylist: ..."  -> INTAKE_DENYLIST
+             intake.AT_SIGN_REASON     -> INTAKE_AT_NAME
+           (skip_reason returns one code at most; the denylist wins when both apply)
+  2. SKIP  source_attrs operating_status == "permanently_closed"     -> INTAKE_CLOSED (temporarily_closed is kept)
+  3. SKIP  source_attrs brand_name or brand_wikidata present        -> INTAKE_BRAND
+  4. FLAG  source_attrs domain_frame_count >= SHARED_DOMAIN_MIN (3)  -> INTAKE_SHARED_DOMAIN
+           (the count is distinct locations in the frame, not records: B11(c), e2e_db.domain_frame_count)
+  5. FLAG  source_attrs address_group present (a B6 group member)    -> INTAKE_DUPLICATE_ADDRESS
 
-No reason -> keep. A state with empty source_attrs (fixture leads) is decided by rule 1 only.
+B12(a): only rules 2 and 3 skip a lead; their codes go to "reasons" (the first is the primary). B12(b), B12(c): rules
+1, 4 and 5 are flag-only; their codes go to "flags", for counts only. A flag never skips a lead, sets its route, adds a
+reason code or decides its qualification. No reason -> keep, whatever the flags. A state with empty source_attrs
+(fixture leads) can only be flagged by rule 1.
 
 appendix_a_code(reason) gives the Appendix A code a reason maps to. Nothing here prints or logs; an error message
 never holds a field value.
@@ -83,21 +87,25 @@ def _rule_address_group(state, attrs):
 
 
 RULES = (_rule_skip_reason, _rule_closed, _rule_brand, _rule_shared_domain, _rule_address_group)
+# B12(b), B12(c): these rules do not go forward as skips; they are evaluated and recorded as flags only.
+FLAG_ONLY_RULES = (_rule_skip_reason, _rule_shared_domain, _rule_address_group)
 
 
 def decide(state):
-    """{"decision": "keep" | "skip", "reasons": [reason codes, fixed order]} for one lead state."""
+    """{"decision": "keep" | "skip", "reasons": [skip reason codes, fixed order], "flags": [flag codes, fixed order]}
+    for one lead state. Only a skip reason makes the decision "skip" (B12)."""
     attrs = state.get("source_attrs") or {}
-    reasons = []
+    reasons, flags = [], []
     for rule in RULES:
         code = rule(state, attrs)
         if code is not None:
-            reasons.append(code)
-    return {"decision": "skip" if reasons else "keep", "reasons": reasons}
+            (flags if rule in FLAG_ONLY_RULES else reasons).append(code)
+    return {"decision": "skip" if reasons else "keep", "reasons": reasons, "flags": flags}
 
 
 def appendix_a_code(reason):
-    """The Appendix A code an intake reason maps to; ValueError for an unknown reason."""
+    """The Appendix A code an intake reason or flag code maps to; ValueError for an unknown code. For a flag the
+    mapping is informational only: a flag never decides qualification (B12(c))."""
     try:
         return APPENDIX_A[reason]
     except (KeyError, TypeError):

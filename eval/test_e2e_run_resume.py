@@ -57,7 +57,7 @@ try:
     conn = e2e_db.connect(area["db"])
     KEPT = [k for k in sf.ALL_KEYS if source_intake.decide(e2e_db.lead_to_state(conn, k, "x", None))["decision"]
             == "keep"]
-    check("setup: 8 of the 18 frame leads are kept by intake", len(KEPT) == 8)
+    check("setup: 16 of the 18 frame leads are kept by intake (B12: only closed and brand skip)", len(KEPT) == 16)
 
     def rows(gid):
         return conn.execute("SELECT count(*) FROM graph_results WHERE graph_run_id = ?", (gid,)).fetchone()[0]
@@ -130,7 +130,7 @@ try:
     check("resume: finished leads are not run again (the first two kept leads' owner is not called)",
           o2.calls[KEPT[0]] == 0 and o2.calls[KEPT[1]] == 0)
     check("resume: the interrupted lead continues at owner (called once more) and each later kept lead once",
-          o2.calls[third] == 1 and all(o2.calls[k] == 1 for k in KEPT[3:]) and o2.n == 6)
+          o2.calls[third] == 1 and all(o2.calls[k] == 1 for k in KEPT[3:]) and o2.n == len(KEPT) - 2 == 14)
     check("resume: across both runs every kept lead's owner completed exactly once",
           all((o1.calls[k] + o2.calls[k]) - (1 if k == third else 0) == 1 for k in KEPT))
     check(f"resume: run_leads counts (fresh {18 - idx - 1}, resumed 1, already finished {idx})",

@@ -8,7 +8,8 @@ e2e_run builds it (e2e_db.lead_to_state) and decided by source_intake.decide, th
 calls. No rule is written here: the counts are whatever decide() returns.
 
 Printed: frame size by source; per rule (at-name, denylist, closed, brand, shared domain, duplicate address) how many
-frame leads it flags (a lead with two reasons counts under both) and how many have it as their primary reason; leads
+frame leads it fires on as a skip reason, how many as a flag (protocol B12: closed and brand skip, the other four
+are flag-only) and how many have it as their primary skip reason (a lead counts under every code it carries); leads
 skipped overall and kept; the distinct addresses[1].region values of the Overture leads with counts (the stored
 region field, which the Overture converter takes from the first address). A region value longer than 6 characters
 prints as <long>; no value prints as <none>.
@@ -51,13 +52,14 @@ def region_label(value):
 def count(conn, area_name):
     """Counts over the area's frame; every decision comes from source_intake.decide on e2e_db.lead_to_state."""
     keys = e2e_db.union_frame_keys(conn, area_name)
-    flags, primary, regions = Counter(), Counter(), Counter()
+    skips, flags, primary, regions = Counter(), Counter(), Counter(), Counter()
     skipped = 0
     for k in keys:
         state = e2e_db.lead_to_state(conn, k, RUN_ID, None)
         d = source_intake.decide(state)
         reasons = list(d["reasons"])
-        flags.update(set(reasons))
+        skips.update(set(reasons))
+        flags.update(set(d["flags"]))
         if d["decision"] == "skip":
             skipped += 1
             primary[reasons[0]] += 1
@@ -65,7 +67,8 @@ def count(conn, area_name):
             regions[region_label((state.get("region") or {}).get("value"))] += 1
     return {"frame": len(keys), "overture": sum(1 for k in keys if k.startswith("ovt:")),
             "option_c": sum(1 for k in keys if k.startswith(e2e_db.OPTION_C_PREFIX)),
-            "flags": flags, "primary": primary, "skipped": skipped, "kept": len(keys) - skipped, "regions": regions}
+            "skips": skips, "flags": flags, "primary": primary, "skipped": skipped, "kept": len(keys) - skipped,
+            "regions": regions}
 
 
 def main(argv=None):
@@ -92,9 +95,9 @@ def main(argv=None):
         print("STOP: the area has no frame (no overture run).")
         return EXIT_STOP
     print(f"area {a.area}   frame {r['frame']}   overture {r['overture']}   option C {r['option_c']}")
-    print("rule                flags   primary")
+    print("rule                skips   flags   primary")
     for code, label in RULE_LABELS:
-        print(f"  {label:<18}{r['flags'][code]:>5}   {r['primary'][code]:>7}")
+        print(f"  {label:<18}{r['skips'][code]:>5}   {r['flags'][code]:>5}   {r['primary'][code]:>7}")
     print(f"skipped {r['skipped']}   kept {r['kept']}")
     print("addresses[1].region values (Overture leads): "
           + "   ".join(f"{v} {n}" for v, n in sorted(r["regions"].items())))

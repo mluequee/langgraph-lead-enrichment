@@ -6,7 +6,8 @@ Invented names only: every name word below is coined (git grep -c: 0 tracked fil
 plus digits with no separators. Nothing here prints; source_job.load prints counts only.
 
 The frame (18 Overture leads, loaded twice through the real source_job.load, so G1 has two runs and the review files
-are the real writer's):
+are the real writer's). Under protocol B12 only INTAKE_CLOSED and INTAKE_BRAND skip; the other four codes are flags
+and those leads are kept:
   k1, k2, k3      kept (k3 temporarily_closed, kept by B8)
   at              "@" name                         INTAKE_AT_NAME
   deny            denylisted Place ID (a link)     INTAKE_DENYLIST

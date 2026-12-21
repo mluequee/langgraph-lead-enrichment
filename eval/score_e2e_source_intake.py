@@ -18,7 +18,10 @@ over kept leads; operating_status (attrs_json) by L1; G5 source precision = L1 y
 counted; intake skips by reason; skipped leads by L2 and by L1; G4 = 0 skipped leads with L2 qualified, with the
 Wilson upper bound over the skipped leads with a decided L2; per candidate rule its flags, L2 and L1 tables and
 B8 eligibility (eligible only if it skips no lead L2 calls qualified); system reason vs L2 reason code for skipped
-not-qualified leads (source_intake.appendix_a_code; informational).
+not-qualified leads (source_intake.appendix_a_code; informational). A candidate rule counts a lead as flagged when
+its code is in intake reasons or in intake flags (protocol B12(c)). A run whose intake carries a "flags" key (made
+under B12) gets G4 "not computed under B12(d), recorded as FAIL", never PASS or FAIL; runs before B12 (no "flags"
+key) are scored as before.
 
 Gates: G1 e2e_validate_frame.g1_report; G2 e2e_common.g2_compare against --parquet; G3 e2e_db.evidence_check over the
 frame; G4 and G5 as above; G6 from G6_RESULT.txt (make_e2e_g6_review's rule; PENDING when the file is absent, OPEN
@@ -102,6 +105,17 @@ def g4(skipped_l2):
     return {"qualified": q, "decided": q + nq, "unsure": u, "pass": q == 0}
 
 
+G4_B12 = "not computed under B12(d), recorded as FAIL"
+
+
+def g4_gate(s):
+    """The G4 gate text. A run whose intake carries a "flags" key was made under B12: there G4 is never reported as
+    PASS or FAIL (B12(d)), so it is not in the failure list either."""
+    if s["b12"]:
+        return G4_B12
+    return "PASS" if s["g4"]["pass"] else "FAIL"
+
+
 def score(keys, labels, results, attrs):
     """Every sample-level number. keys: sample keys; labels: {key: label dict}; results: {key: graph_results dict
     with 'intake' decoded}; attrs: {key: attrs dict}."""
@@ -112,6 +126,8 @@ def score(keys, labels, results, attrs):
         l2[labels[k][L2]] += 1
     decision = {k: ((results[k].get("intake") or {}).get("decision") or "none") for k in keys}
     reasons = {k: list((results[k].get("intake") or {}).get("reasons") or []) for k in keys}
+    flags = {k: list((results[k].get("intake") or {}).get("flags") or []) for k in keys}
+    b12 = any("flags" in (results[k].get("intake") or {}) for k in keys)      # a run made under B12
     kept = [k for k in keys if decision[k] == "keep"]
     skipped = [k for k in keys if decision[k] == "skip"]
 
@@ -132,7 +148,7 @@ def score(keys, labels, results, attrs):
 
     rules = []
     for label, codes in CANDIDATES:
-        flagged = [k for k in keys if set(codes) & set(reasons[k])]
+        flagged = [k for k in keys if set(codes) & (set(reasons[k]) | set(flags[k]))]
         rl2 = Counter({v: 0 for v in L2_VALUES})
         rl1 = Counter({v: 0 for v in L1_VALUES})
         for k in flagged:
@@ -155,7 +171,7 @@ def score(keys, labels, results, attrs):
             "no_decision": len(keys) - len(kept) - len(skipped), "kept_qualified": kept_q, "op": op,
             "by_reason": by_reason, "by_primary": by_primary, "skipped_l2": sk_l2, "skipped_l1": sk_l1,
             "rules": rules, "agree": {"n": n_agree, "primary": agree_primary, "any": agree_any},
-            "g4": g4(sk_l2), "g5": g5(l1)}
+            "g4": g4(sk_l2), "g5": g5(l1), "b12": b12}
 
 
 # --------------------------------------------------------------------------------------------- inputs
@@ -304,7 +320,7 @@ def print_report(area_name, graph_run_id, sources, s, gates, g1, g2, g3, g6_miss
     print(f"skipped by L1: yes {s['skipped_l1']['yes']}   no {s['skipped_l1']['no']}   "
           f"unsure {s['skipped_l1']['unsure']}")
     g = s["g4"]
-    print(f"G4 skipped leads with L2 qualified: {g['qualified']}   {'PASS' if g['pass'] else 'FAIL'}   "
+    print(f"G4 skipped leads with L2 qualified: {g['qualified']}   {gates['G4']}   "
           f"(L2 unsure among skips: {g['unsure']})")
     if g["decided"]:
         hi = wilson(g["qualified"], g["decided"])[1]
@@ -410,7 +426,7 @@ def main(argv=None):
             conn.close()
 
     gates = {"G1": "PASS" if g1["pass"] else "FAIL", "G2": "PASS" if g2["equal"] else "FAIL",
-             "G3": "PASS" if g3 == 0 else "FAIL", "G4": "PASS" if s["g4"]["pass"] else "FAIL",
+             "G3": "PASS" if g3 == 0 else "FAIL", "G4": g4_gate(s),
              "G5": "PASS" if s["g5"]["pass"] else "FAIL", "G6": g6_status, "G7": "by test"}
     print_report(a.area, a.graph_run, sources, s, gates, g1, g2, g3, g6_missed, ws_lines)
     failed = [g for g, v in gates.items() if v == "FAIL"]

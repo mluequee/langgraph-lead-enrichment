@@ -610,7 +610,7 @@ def sc_provenance(M):
     st3 = M.db.lead_to_state(conn, k3, "g", "c")
     dec = si.decide(st3)
     R.append(("intake: a gpl: lead with no business name is decided without raising (keep)",
-              st3["business_name"]["value"] is None and dec == {"decision": "keep", "reasons": []}))
+              st3["business_name"]["value"] is None and dec == {"decision": "keep", "reasons": [], "flags": []}))
     run = [dict(r) for r in conn.execute("SELECT * FROM source_runs WHERE kind = 'option_c'")]
     r0 = run[0] if run else {}
     R.append(("run row: kind option_c, release NULL, the constant query hash, code commit, versions",
@@ -786,8 +786,9 @@ def sc_frame_union(M):
     R.append(("B6 over the union: leads with no new link keep their address_group",
               all(grp[k] == groups_before[k] for k in ("ovt:oc-u1", "ovt:oc-u2", "ovt:oc-ch1", "ovt:oc-ch2"))))
     dec = {k: si.decide(M.db.lead_to_state(conn, k, "g", "c")) for k in ("ovt:oc-dup", kg1)}
-    R.append(("intake: both group members are skipped as INTAKE_DUPLICATE_ADDRESS",
-              all(d["reasons"] == [ls.INTAKE_DUPLICATE_ADDRESS] for d in dec.values())))
+    R.append(("intake: both group members are flagged INTAKE_DUPLICATE_ADDRESS and kept (B12: a flag, not a skip)",
+              all(d == {"decision": "keep", "reasons": [], "flags": [ls.INTAKE_DUPLICATE_ADDRESS]}
+                  for d in dec.values())))
     s1 = snapshot(conn)
     hits2 = [hit(pid(n), u) for n, u in ((811, ud), (812, ug1), (813, ug2), (814, uch))]
     c2, _ = run_oc(M, conn, hits2, pages, "oc-run-2")

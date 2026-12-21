@@ -34,11 +34,16 @@ try:
     rc, out, exc = run("--area", "charlotte_dev", "--db", area["db"])
     check("exit 0 on the synthetic frame", exc is None and rc == 0)
     check("frame line: 18 leads, 18 Overture, 0 option C", "frame 18   overture 18   option C 0" in out)
-    WANT = {"at-name": (1, 1), "denylist": (1, 1), "closed": (1, 1), "brand": (1, 1), "shared domain": (4, 4),
-            "duplicate address": (2, 2)}
-    for label, (fl, pr) in WANT.items():
-        check(f"rule {label}: flags {fl}, primary {pr}", f"  {label:<18}{fl:>5}   {pr:>7}" in out)
-    check("skipped 10, kept 8", "skipped 10   kept 8" in out)
+    def line(label, sk, fl, pr):
+        return f"  {label:<18}{sk:>5}   {fl:>5}   {pr:>7}"
+
+    check("header: skips, flags and primary columns", "rule                skips   flags   primary" in out)
+    # Protocol B12: closed and brand skip; at-name, denylist, shared domain and duplicate address are flags only.
+    WANT = {"at-name": (0, 1, 0), "denylist": (0, 1, 0), "closed": (1, 0, 1), "brand": (1, 0, 1),
+            "shared domain": (0, 4, 0), "duplicate address": (0, 2, 0)}
+    for label, (sk, fl, pr) in WANT.items():
+        check(f"rule {label}: skips {sk}, flags {fl}, primary {pr}", line(label, sk, fl, pr) in out)
+    check("skipped 2, kept 16 (flagged leads are kept)", "skipped 2   kept 16" in out)
     check("region values: NC 16, US-NC 1, a long value masked as <long> 1",
           "addresses[1].region values (Overture leads): <long> 1   NC 16   US-NC 1" in out)
     check("the long region value itself is never printed", "SOUTHCAROLINA" not in out)
@@ -49,7 +54,8 @@ try:
     def two(state):
         d = saved(state)
         if state["lead_key"] == sf.KEY["brand"]:
-            return {"decision": "skip", "reasons": [source_intake.INTAKE_CLOSED, source_intake.INTAKE_BRAND]}
+            return {"decision": "skip", "reasons": [source_intake.INTAKE_CLOSED, source_intake.INTAKE_BRAND],
+                    "flags": [source_intake.INTAKE_DUPLICATE_ADDRESS]}
         return d
 
     source_intake.decide = two
@@ -57,16 +63,16 @@ try:
         rc, out2, exc = run("--area", "charlotte_dev", "--db", area["db"])
     finally:
         source_intake.decide = saved
-    check("a lead with two reasons counts under both rules; primary counts once",
-          rc == 0 and f"  {'closed':<18}{2:>5}   {2:>7}" in out2 and f"  {'brand':<18}{1:>5}   {0:>7}" in out2
-          and "skipped 10   kept 8" in out2)
+    check("a lead with two reasons counts under both rules; primary counts once; its flag counts as a flag",
+          rc == 0 and line("closed", 2, 0, 2) in out2 and line("brand", 1, 0, 0) in out2
+          and line("duplicate address", 0, 3, 0) in out2 and "skipped 2   kept 16" in out2)
 
     # Delegation: every decision comes from source_intake.decide (no copy of a rule in the script).
     calls = []
 
     def stub(state):
         calls.append(state["lead_key"])
-        return {"decision": "skip", "reasons": [source_intake.INTAKE_BRAND]}
+        return {"decision": "skip", "reasons": [source_intake.INTAKE_BRAND], "flags": []}
 
     source_intake.decide = stub
     try:
@@ -75,17 +81,29 @@ try:
         source_intake.decide = saved
     check("delegation: source_intake.decide is called once per frame lead",
           rc == 0 and sorted(calls) == sf.ALL_KEYS)
-    check("delegation: the counts follow decide() alone (stub flags every lead brand, nothing else)",
-          f"  {'brand':<18}{18:>5}   {18:>7}" in out3 and f"  {'closed':<18}{0:>5}   {0:>7}" in out3
-          and f"  {'duplicate address':<18}{0:>5}   {0:>7}" in out3 and "skipped 18   kept 0" in out3)
+    check("delegation: the counts follow decide() alone (stub skips every lead as brand, nothing else)",
+          line("brand", 18, 0, 18) in out3 and line("closed", 0, 0, 0) in out3
+          and line("duplicate address", 0, 0, 0) in out3 and "skipped 18   kept 0" in out3)
+
+    def stub_flag(state):
+        return {"decision": "keep", "reasons": [], "flags": [source_intake.INTAKE_AT_NAME]}
+
+    source_intake.decide = stub_flag
+    try:
+        rc, out5, exc = run("--area", "charlotte_dev", "--db", area["db"])
+    finally:
+        source_intake.decide = saved
+    check("delegation: flags follow decide() alone and never count as skips (stub flags every lead at-name)",
+          rc == 0 and line("at-name", 0, 18, 0) in out5 and line("closed", 0, 0, 0) in out5
+          and "skipped 0   kept 18" in out5)
     old_min = source_intake.SHARED_DOMAIN_MIN
     source_intake.SHARED_DOMAIN_MIN = 5
     try:
         rc, out4, exc = run("--area", "charlotte_dev", "--db", area["db"])
     finally:
         source_intake.SHARED_DOMAIN_MIN = old_min
-    check("delegation: moving source_intake's shared-domain threshold to 5 moves the count to 0",
-          rc == 0 and f"  {'shared domain':<18}{0:>5}   {0:>7}" in out4 and "skipped 6   kept 12" in out4)
+    check("delegation: moving source_intake's shared-domain threshold to 5 moves the flag count to 0",
+          rc == 0 and line("shared domain", 0, 0, 0) in out4 and "skipped 2   kept 16" in out4)
 
     # The state is the one e2e_run builds: domain_frame_count and address_group come from e2e_db.lead_to_state.
     conn = e2e_db.connect(area["db"])

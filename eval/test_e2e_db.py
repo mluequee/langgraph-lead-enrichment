@@ -711,14 +711,18 @@ load(lc, _loc_rs, "run-l1", "loc_area")
 _frame_run(lc, "run-l1", "loc_area", [rs["lead"]["lead_key"] for rs in _loc_rs], "2026-12-19T00:00:00Z")
 _lk = {x[0]: "ovt:" + x[0] for x in LOC}
 _lcount = {i: db.domain_frame_count(lc, k) for i, k in _lk.items()}
-_shared_skip = {i: ls.INTAKE_SHARED_DOMAIN in source_intake.decide(db.lead_to_state(lc, k, "g", "c"))["reasons"]
-                for i, k in _lk.items()}
+# Protocol B12: the shared-domain rule is flag-only, so it is looked for in the flags and never in the reasons.
+_lsd = {i: source_intake.decide(db.lead_to_state(lc, k, "g", "c")) for i, k in _lk.items()}
+_shared_flag = {i: ls.INTAKE_SHARED_DOMAIN in d["flags"] and ls.INTAKE_SHARED_DOMAIN not in d["reasons"]
+                for i, d in _lsd.items()}
+check("B12: the shared-domain code never appears as a skip reason in the location cases",
+      not any(ls.INTAKE_SHARED_DOMAIN in d["reasons"] for d in _lsd.values()))
 
 
-def _loc_case(label, prefix, want, skipped):
+def _loc_case(label, prefix, want, flagged):
     ids = [i for i in _lk if i.startswith(prefix)]
-    check(f"B11(c): {label} -> {want}, shared-domain skip {skipped}",
-          all(_lcount[i] == want and _shared_skip[i] is skipped for i in ids) and len(ids) >= 2)
+    check(f"B11(c): {label} -> {want}, shared-domain flag {flagged}",
+          all(_lcount[i] == want and _shared_flag[i] is flagged for i in ids) and len(ids) >= 2)
 
 
 _loc_case("two locations plus one duplicate record", "la", 2, False)

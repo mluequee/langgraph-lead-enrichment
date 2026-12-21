@@ -377,8 +377,8 @@ check("placeholders: every source field is unchanged",
 check("placeholders: intake 'ok', every other stage 'placeholder' (stub owner too), status ok, route None, no reasons",
       res["stage_status"] == {s: "ok" if s == "intake" else "placeholder" for s in ls.STAGES}
       and res["status"] == "ok" and res["route"] is None and res["reason_codes"] == [] and res["errors"] == [])
-check("placeholders: the fixture lead is kept by intake with no reasons",
-      res["intake"] == {"decision": "keep", "reasons": []})
+check("placeholders: the fixture lead is kept by intake with no reasons and no flags",
+      res["intake"] == {"decision": "keep", "reasons": [], "flags": []})
 check("placeholders: the stub owner output is a blank with gp_status 'stub'",
       res["owner"]["first"] is None and res["owner"]["gp_status"] == "stub" and set(res["owner"]) == set(owner_node.OWNER_KEYS))
 

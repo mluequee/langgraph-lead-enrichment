@@ -3,10 +3,11 @@
     intake -> qualify -> owner -> contact -> score_route -> crm_sync -> END      (all nodes async)
     intake -- skip --------------------------> score_route
 
-Phase 2: intake applies the Appendix B8 rules (src/source_intake.py): intake = {decision, reasons}, stage status
-'ok'. A skipped lead gets the reasons as reason codes, qualify, owner and contact 'skipped', and a conditional edge
-takes it to score_route (no paid stage runs). Intake reasons are not forced-review reasons: a skipped lead ends
-status 'ok' with route None (its route name is Appendix E's, later).
+Phase 2: intake applies the Appendix B8 rules as amended by B12 (src/source_intake.py): intake = {decision, reasons,
+flags}, stage status 'ok'. A skipped lead gets the skip reasons as reason codes, qualify, owner and contact
+'skipped', and a conditional edge takes it to score_route (no paid stage runs). Intake reasons are not forced-review
+reasons: a skipped lead ends status 'ok' with route None (its route name is Appendix E's, later). Flags (B12(c)) are
+recorded in intake only: they add no reason code, set no route and do not stop a kept lead going on to qualify.
 
 Phase 1: every other stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
 bookkeeping: score_route sends a lead that carries an error or a forced-review reason to route 'needs_review'
@@ -70,10 +71,12 @@ INTAKE_SKIPPED_STAGES = ("qualify", "owner", "contact")
 
 
 async def intake_node(state):
-    """Appendix B8 rules (source_intake.decide). A skip marks qualify, owner and contact 'skipped' and records the
-    reasons; the conditional edge then sends the lead straight to score_route, so no paid stage runs on it."""
+    """Appendix B8 rules as amended by B12 (source_intake.decide). A skip marks qualify, owner and contact 'skipped'
+    and records the skip reasons as reason codes; the conditional edge then sends the lead straight to score_route, so
+    no paid stage runs on it. Flags go into intake only, never into reason_codes (B12(c))."""
     d = source_intake.decide(state)
-    out = {"intake": {"decision": d["decision"], "reasons": list(d["reasons"])}, "stage_status": {"intake": "ok"}}
+    out = {"intake": {"decision": d["decision"], "reasons": list(d["reasons"]), "flags": list(d["flags"])},
+           "stage_status": {"intake": "ok"}}
     if d["decision"] == "skip":
         out["reason_codes"] = list(d["reasons"])
         out["stage_status"].update({s: "skipped" for s in INTAKE_SKIPPED_STAGES})

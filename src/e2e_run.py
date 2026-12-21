@@ -28,7 +28,8 @@ id, non-zero exit; the checkpoint file stays, so a rerun needs a new id), print 
 anything is written. code_commit is
 recorded as source_job records it (git rev-parse HEAD).
 
-Console: counts, reason codes and the graph run id only; never a business name, an owner name or a lead key.
+Console: counts, reason codes and the graph run id only; never a business name, an owner name or a lead key. Skip
+lines count real skips only (protocol B12(a)); flag codes (B12(c)) get their own "flags by reason" line.
 """
 import argparse
 import asyncio
@@ -108,10 +109,11 @@ def area_lead_keys(conn, area_name):
 
 
 def summarize(states):
-    """Counts of the final states: intake keep/skip/none, skips by reason (every reason, and the primary one),
-    status counts."""
+    """Counts of the final states: intake keep/skip/none, skips by reason (every skip reason, and the primary one),
+    flags by code (B12(c): every lead's flags, kept or skipped; a flag never skips), status counts."""
     intake = collections.Counter()
-    by_reason, by_primary, status = collections.Counter(), collections.Counter(), collections.Counter()
+    by_reason, by_primary, by_flag = collections.Counter(), collections.Counter(), collections.Counter()
+    status = collections.Counter()
     for s in states:
         d = (s.get("intake") or {}).get("decision")
         intake[d if d in ("keep", "skip") else "none"] += 1
@@ -120,10 +122,12 @@ def summarize(states):
             by_reason.update(reasons)
             if reasons:
                 by_primary[reasons[0]] += 1
+        by_flag.update(set((s.get("intake") or {}).get("flags") or []))
         status[s.get("status")] += 1
     return {"leads": len(states), "keep": intake["keep"], "skip": intake["skip"], "intake_none": intake["none"],
             "skips_by_reason": {r: by_reason[r] for r in lead_state.INTAKE_REASONS if by_reason[r]},
             "skips_by_primary": {r: by_primary[r] for r in lead_state.INTAKE_REASONS if by_primary[r]},
+            "flags_by_reason": {r: by_flag[r] for r in lead_state.INTAKE_REASONS if by_flag[r]},
             "status": {k: status[k] for k in ("ok", "needs_review", "error", "running") if status[k]}}
 
 
@@ -257,6 +261,8 @@ def main(argv=None, data_dir=None, owner_runner=None):
     print("skips by reason (a lead counts under each of its reasons): "
           + ("   ".join(f"{r} {n}" for r, n in sm["skips_by_reason"].items()) or "none"))
     print("skips by primary reason: " + ("   ".join(f"{r} {n}" for r, n in sm["skips_by_primary"].items()) or "none"))
+    print("flags by reason (B12: flags never skip; a lead counts under each of its flags): "
+          + ("   ".join(f"{r} {n}" for r, n in sm["flags_by_reason"].items()) or "none"))
     print("status: " + "   ".join(f"{k} {n}" for k, n in sm["status"].items()))
     print(f"graph_results rows written {written}")
     return EXIT_OK

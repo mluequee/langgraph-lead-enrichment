@@ -129,13 +129,17 @@ ROUTES = ("email_ready", "phone_or_visit", "needs_review")
 
 LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:")}
 
-# Intake reason codes (phase 2 plan section 7; the Appendix A code each maps to is in the comment).
-INTAKE_AT_NAME = "INTAKE_AT_NAME"                       # "@" in the name (intake.skip_reason)      NOT_INDEPENDENT
-INTAKE_DENYLIST = "INTAKE_DENYLIST"                     # Place ID denylist (intake.skip_reason)    NOT_INDEPENDENT
-INTAKE_CLOSED = "INTAKE_CLOSED"                         # operating_status = permanently_closed    NOT_OPERATING
-INTAKE_BRAND = "INTAKE_BRAND"                           # brand name or wikidata present           NOT_INDEPENDENT
-INTAKE_SHARED_DOMAIN = "INTAKE_SHARED_DOMAIN"           # key domain at 3 or more locations        NOT_INDEPENDENT
-INTAKE_DUPLICATE_ADDRESS = "INTAKE_DUPLICATE_ADDRESS"   # B6 address group member                  DUPLICATE_ADDRESS
+# Intake codes (phase 2 plan section 7; the Appendix A code each maps to is in the comment). Under protocol B12 only
+# INTAKE_CLOSED and INTAKE_BRAND skip a lead (they go in intake["reasons"] and reason_codes); the other four are
+# flag-only (intake["flags"], never reason_codes; a flag never skips, sets a route or decides qualification). Runs
+# before B12 stored all six as skip reasons, with no "flags" key. INTAKE_REASONS holds all six, skip and flag codes,
+# in the fixed rule order.
+INTAKE_AT_NAME = "INTAKE_AT_NAME"                       # flag  "@" in the name (intake.skip_reason)    NOT_INDEPENDENT
+INTAKE_DENYLIST = "INTAKE_DENYLIST"                     # flag  Place ID denylist (intake.skip_reason)  NOT_INDEPENDENT
+INTAKE_CLOSED = "INTAKE_CLOSED"                         # skip  operating_status = permanently_closed  NOT_OPERATING
+INTAKE_BRAND = "INTAKE_BRAND"                           # skip  brand name or wikidata present         NOT_INDEPENDENT
+INTAKE_SHARED_DOMAIN = "INTAKE_SHARED_DOMAIN"           # flag  key domain at 3 or more locations      NOT_INDEPENDENT
+INTAKE_DUPLICATE_ADDRESS = "INTAKE_DUPLICATE_ADDRESS"   # flag  B6 address group member                DUPLICATE_ADDRESS
 INTAKE_REASONS = (INTAKE_AT_NAME, INTAKE_DENYLIST, INTAKE_CLOSED, INTAKE_BRAND, INTAKE_SHARED_DOMAIN,
                   INTAKE_DUPLICATE_ADDRESS)
 
@@ -164,7 +168,7 @@ class LeadState(TypedDict):
     source_license: str | None
     source_attrs: dict                 # operating_status, overture_confidence, taxonomy_primary, basic_category,
     #                                    brand_name, brand_wikidata, venue, address_group (phase 2)
-    intake: dict | None                # {decision: keep|skip, reason}
+    intake: dict | None                # {decision: keep|skip, reasons: [skip codes], flags: [flag codes]} (B12)
     qualify: QualifyResult | None
     owner: OwnerOutput | None
     contact: dict | None               # phase 4
