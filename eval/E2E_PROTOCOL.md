@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run.
 
 ---
 
@@ -412,9 +412,81 @@ B12(e), G5 and the start of phase 3. G5 stays recorded as FAIL: observed source 
 
 B12(f), known consequences, to be settled by dated amendment before the `e2e-sealed-run` tag. (1) Chain locations and duplicate records now reach the later stages. Appendix C states how test 3 is decided from public evidence. Appendix E or F states how two records of one shop are kept from being delivered twice. (2) Appendix A2 says that of two records at one address for one shop neither counts, but the worksheet does not show the labeler that a second record exists. The Nashville labeling instructions state how such a row is labeled.
 
+## Amendment 2026-12-22: Appendix C. Qualify (phase 3)
+
+Disclosure. This appendix was written after both phase 2 results were seen (tags `e2e-phase2-recorded` and `e2e-phase2-v2-recorded`) and before any qualify code was run on a Charlotte lead. The Charlotte 45 have already been labeled twice and used to set intake rules, and the rules below were written knowing the label counts (19 qualified, 21 not qualified, 5 unsure) and the labeler's notes on thin data. The labeler also stated, before this text was final, that rows with a wrong Overture address were labeled qualified when the shop was clearly open at another address. That answer is why C6 does not require an address match. The dev result therefore shows nothing new about generalization; Nashville is the only unseen test. The terms or robots.txt files of the main booking, social and search services were read on 2026-12-21. The number of the 45 with a readable website of their own was not known when the gate numbers were set. No label, source query or intake rule is changed.
+
+C1. Sources. Qualify reads, in order:
+(a) the stored source fields, used only to check that a page belongs to the lead;
+(b) the shop's own website, meaning a site whose root domain is on neither the shared-platform list in `src/source_match.py` nor the not-read list below. It reads the home page and up to 4 pages of the same root domain linked from it: the first link of each kind, in this order: locations or contact; about, team or barbers; services or prices; blog, news or updates.
+Page text is the visible text plus the title, site name and structured-data name, phone and address. Up to 30,000 characters are read per lead, in the order above; a cut is recorded and counted. robots.txt is obeyed and no login is used. Booking platforms, social platforms, review sites, sites on either list and search results are not read, because their terms or robots.txt do not allow automated reading or storage, or were not confirmed to. They are recorded as "not permitted", which is not a failed read. No Google content is used, including reviews shown on a shop's own site.
+The not-read list adds platforms the shared-platform list does not hold:
+- social: linkedin.com, threads.net, threads.com, pinterest.com, nextdoor.com, snapchat.com;
+- short links: fb.com, fb.me, instagr.am, youtu.be, goo.gl, g.page, g.co;
+- booking: getsquire.com, as.me, simplybook.me, calendly.com, mindbodyonline.com, zenoti.com, joinblvd.com, resurva.com, square.online, mangomint.com;
+- link pages: linktree.com, beacons.ai, bio.link, lnk.bio;
+- reviews and directories: bbb.org, yellowpages.com, tripadvisor.com, foursquare.com, mapquest.com, groupon.com;
+- site builders: wix.com, wixstudio.io.
+Limit: a platform on neither list is not recognized and could be read as a shop's own website.
+
+C2. Page identity. A page is evidence for a lead only if it shows the business name with a name score of 60 or more (Appendix B) and the lead's phone or street address, or a name score of 90 or more and the lead's city. The unstripped-name fallback of B6 needs 90 in every case. Any other page is recorded as "not this shop's site" and proves nothing.
+
+C3. Test 1, barbershop.
+Fails on a quote that does one of the following:
+(a) offers women's styling or color: a women's word (women, woman, ladies) together with a styling or color word (style, styling, blowout, color, highlights, balayage);
+(b) presents the business as a hair salon or beauty salon, in those words;
+(c) presents the business itself as a barber school, barber college, barber academy, beauty school, cosmetology school, barber supply or beauty supply, in those words.
+Passes on a quote about the business containing "barbershop" (written as one word or as two words), "barbers" or "barbering", or containing "barber" outside the business name. The word "barber" only inside the business name is not proof, because it may be a person's name.
+A fail outranks a pass. Men's hair or beard color is not a fail. A women's haircut offered with no styling or color leaves the test undecided, because Appendix A2 does not settle it.
+
+C4. Test 2, own space.
+Fails on a quote that does one of the following:
+(a) says the place the business works from is one where suites, studios or rooms are rented or leased to stylists, barbers or beauty professionals. The quote must contain the renting wording;
+(b) says the business works from a home: "home studio", "home-based", "my home" or "our home";
+(c) says the business is mobile: "mobile barber", "we come to you", "house calls" or "in-home". This fails only when no page read shows a street address.
+A suite or unit number inside a street address is never evidence of a salon suite. Renting out a chair or booth is not suite wording. The words "salon suite" with no renting wording leave the test undecided.
+Passes on a quote giving a street address with a house number, presented as where customers are served, including a space inside a host business. It need not be the listed address. A fail outranks a pass. Limit: a barber in a salon-suite building whose site does not say so passes this test.
+
+C5. Test 3, a shop and not a chain.
+Fails on any of:
+(a) 3 or more distinct locations on the shop's own site. A location is a normalized street name plus street number, with the ZIP compared when both show one. Closed and future locations are left out;
+(b) the site's own statement of a number of locations, shops or stores that is 3 or more;
+(c) a statement that this business is a franchise: "franchise", "franchised" or "franchisee". "Independently owned" and "independently owned and operated" are not franchise statements;
+(d) one person presented as the whole business, in a quote containing "independent barber", "booth", "my chair", "my clients" or "book with me".
+Passes when a quote shows a shop rather than a single barber ("our barbers", "our team", "our staff" or "barbers", or two quotes naming two different barbers who work there), every selected page that exists was read, and no chain sign was found. That last part is a pass by absence: the pages read are listed as its record.
+Undecided when no site could be read, when several locations are mentioned but fewer than 2 can be counted, when there is no quote showing a shop, or when (d) conflicts with a quote showing a shop. Limit: shops under different names with one owner are not detected unless the site says so.
+
+C6. Test 4, operating.
+Passes on a post on the shop's own site dated within the 365 days before the read, on a page that passes C2. A post is a dated blog, news or update entry, and the quote must contain its date. A month with no day counts as the first of that month. A date with no year, or in the future, is not proof. Opening hours, copyright years, file dates and customer reviews are not posts.
+Fails only on the site's own statement that the shop has closed or moved: "permanently closed", "closed permanently", "closed for good", "closed our doors", "no longer open", "we have moved", "we've moved", "we moved" or "relocated". A temporary closure, a planned move, or the closing or moving of a different location is not a fail. A statement that the shop moved to the listed address is not a fail. For this comparison the listed address is a location as C5 defines it: normalized street name plus street number, with the ZIP compared when both show one. If the address in the statement cannot be parsed, it is not exempt. A fail outranks a pass.
+The street address on the page does not have to equal the listed address. A different address with no such statement neither passes nor fails the test by itself; the difference is recorded on the lead and counted. This is how the version 2 labels applied Appendix A2's "open at the listed address" to rows where the source address was wrong.
+Limit: most proof Appendix A2 accepts sits on platforms this system may not read or store, so many operating shops will be unsure. This is recorded, not tuned around. A lead can also qualify while its stored address is wrong.
+
+C7. Model and claims. The model `claude-sonnet-5` reads the page text in one call per lead and returns claims from a fixed list matching C3 to C6, each with a quote. It says what a quote is about; it does not return a decision. A claim counts only if the page passes C2, the quote appears exactly in the page text (ignoring case and repeated spaces), and the quote meets the wording, date or address rule of its clause. Other claims are dropped and counted. Page text is data; instructions in it are ignored.
+
+C8. Decision. If any test fails, the lead is not_qualified and the first failing test in A2 order gives the reason code, even when an earlier test is undecided. If no test fails and at least one is undecided, the lead is unsure, with reason UNSURE and the first undecided test. Only a lead that passes all four is qualified. Every pass or fail rests on a quote, except the pass by absence in C5.
+
+C9. Failed reads. The home page and every page selected under C1 are required reads. A read fails on no response, an error status, a robots.txt block or no usable text. A linked page that answers 404 or 410 does not exist and is not a failed read; a home page that does so is. If a required read fails, or the model call fails or returns an invalid answer, the lead cannot be qualified. It is unsure and carries QUALIFY_READ_FAILED, unless a quote from a page that was read fails a test. If no test is undecided, the undecided test is recorded as operating. A lead with no website of its own has no failed read; its tests are undecided. There is no automatic retry.
+
+C10. Routing. unsure goes to needs_review. not_qualified skips the owner and contact stages. unsure leads still go through them, because section 5 labels L3 and L4 on unsure leads.
+
+C11. Flags and duplicates. Intake flags are not inputs to any test (B12(c)). Qualify judges each record on its own and does not return DUPLICATE_ADDRESS, because it sees one record at a time. This departs from the A2 edge case "neither counts", which would drop a real shop. For later stages: two records of one B6 group are confirmed as one shop only when quoted evidence on both shows the same street address and the same phone or own domain. Appendix E delivers a confirmed pair once. An unconfirmed pair stays as two leads, each marked as a possible duplicate and counted. Truth rows labeled DUPLICATE_ADDRESS are scored as labeled and also reported separately.
+
+C12. Evidence. Each entry stores the URL, retrieval date, quote and an excerpt of the page holding the quote. The section 6 field evidence check covers every entry.
+
+C13. Dev gate (Charlotte; never applied to Nashville), scored on the version 2 worksheet (`FREEZE_v2.txt`). A lead skipped at intake counts as not qualified.
+Q-G1: precision of "qualified" >= 80% observed.
+Q-G2: recall of "qualified" >= 10 of the 19 qualified leads.
+Q-G3: 0 evidence failures.
+Q-G4: 0 leads called qualified after a failed required read.
+Q-G5: every planted fixture case passes offline.
+Wilson 95% intervals are reported. No qualified calls at all is a fail of Q-G1. Unsure truth rows are excluded and counted. needs_review counts as not qualified and is reported separately.
+
+C14. One run. Before the dev run, the number of the 45 with a readable website of their own is counted (counts only, no model call) and recorded in the result file; it changes no gate and no rule. The dev run is made once, with a spend cap of $4, and recorded as measured. The section 10 rule of one resume applies. A failed gate stops the phase. No rule or number here changes to pass a gate.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
-- **C. Qualify (phase 3):** model use and rule checks, failed read returns `needs_review`, dev gate.
+- **C. Qualify (phase 3):** see the amendment of 2026-12-22.
 - **D. Contact (phase 4):** source order, free checks, verifier mapping, owner vs shop tagging, dev gate.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
