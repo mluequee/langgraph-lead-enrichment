@@ -14,6 +14,8 @@ ADVERSARIAL holds the cases of review stop 2, where Appendix C as written gave a
 that the module follows the written rule and rulings 8 to 19; "looks" is what a reader would expect. The rows that still
 differ are counted: no ruling covers them.
 
+RULING_20 holds the claims about one of several shops: the result and the drop reason of each.
+
 Mutation checks: a changed copy of the module source runs the same scenarios; each change must alter a named one.
 """
 import datetime
@@ -469,6 +471,97 @@ ADVERSARIAL = [   # (name, build arguments, result under Appendix C and the ruli
     ("C6 'we have since moved'", moved(f"We have since moved to {SECOND}"), F4, F4),
 ]
 
+L, O, L_ZIP = "4180 Tazzelorn Ave", "220 Pellagrix Rd", "4180 Tazzelorn Ave, Suite 104, Quistomere, NC 28202"
+FAIL20, HOLD20, NOT_HELD, TO_LISTED = (F4, {}), (U4, {}), (ALL_PASS, {"status": 1}), (ALL_PASS, {"moved_to_listed": 1})
+RULING_20 = [   # (name, type, line, (result, dropped)), every claim with status other_location. L is the listed address
+    # ---- the cases of the ruling
+    ("the listed shop is closed", "CLOSED", f"Our shop at {L} is permanently closed.", FAIL20),
+    ("moved from the listed address to another", "MOVED", f"We moved from {L} to {O}.", FAIL20),
+    ("another shop is closed", "CLOSED", f"Our shop at {O} is permanently closed.", NOT_HELD),
+    ("another is closed, visit the listed one, one sentence", "CLOSED",
+     f"Our shop at {O} is permanently closed, visit us at {L}.", HOLD20),
+    ("another is closed, visit the listed one, two sentences", "CLOSED",
+     f"Our {O} shop is permanently closed. Visit us at {L}.", HOLD20),
+    ("moved from another address to the listed one", "MOVED", f"We moved from {O} to {L}.", TO_LISTED),
+    ("a closing with no address", "CLOSED", "Our Pellagrix shop is permanently closed.", NOT_HELD),
+    ("the listed street and number with another ZIP", "CLOSED",
+     f"Our shop at {L}, Quistomere, NC 28299 is permanently closed.", NOT_HELD),
+    # ---- the listed shop is closed or left
+    ("closed, with unit, city and ZIP", "CLOSED", f"Our shop at {L_ZIP}, is permanently closed.", FAIL20),
+    ("closed, the street word shortened with a dot", "CLOSED", f"Our shop at {L}. is permanently closed.", FAIL20),
+    ("closed, the address first, then 'shop'", "CLOSED", f"Our {L} shop has closed for good.", FAIL20),
+    ("closed, 'we closed our doors'", "CLOSED", f"At {L} we closed our doors.", FAIL20),
+    ("closed, with the city and the state in dots", "CLOSED",
+     f"Our shop at {L}, Quistomere, N.C. is permanently closed.", FAIL20),
+    ("closed, a line of a list", "CLOSED", f"{L} - Permanently closed", FAIL20),
+    ("closed, the listed address given twice", "CLOSED",
+     f"Our shop at {L} (4180 Tazzelorn Avenue) is permanently closed.", FAIL20),
+    ("closed, then the open shop in the next sentence", "CLOSED",
+     f"Our shop at {L} is permanently closed. Visit us at {O}.", FAIL20),
+    ("closed, after a sentence on the open shop", "CLOSED", f"Visit us at {O}. Our shop at {L} is permanently closed.",
+     FAIL20),
+    ("closed, in a claim of the other type", "MOVED", f"Our shop at {L} is permanently closed.", FAIL20),
+    ("the listed shop has relocated", "MOVED", f"Our shop at {L} has relocated.", FAIL20),
+    ("moved to another address from the listed one", "MOVED", f"We moved to {O} from {L}.", FAIL20),
+    ("'from' stands before the moving words", "MOVED", f"From {L} we moved to {O}.", FAIL20),
+    ("moved from our old shop at the listed address", "MOVED", f"We moved from our old shop at {L} to {O}.", FAIL20),
+    ("moved, then the listed shop is closed", "MOVED",
+     f"We have moved. Our shop at {L} is permanently closed.", FAIL20),
+    ("the old shop closed, the new one closed too", "CLOSED",
+     f"We moved to {L}. Our shop at {L} is permanently closed.", FAIL20),
+    # ---- held, but not clear: undecided
+    ("the listed address is on the line above the words", "CLOSED", f"{L}</p><p>Permanently closed", HOLD20),
+    ("the listed address stands after the words", "CLOSED", f"Permanently closed: {L}", HOLD20),
+    ("two addresses in the sentence", "CLOSED", f"Our shops at {L} and {O} are permanently closed.", HOLD20),
+    ("another shop near the listed address", "CLOSED", f"Our Pellagrix shop near {L} is permanently closed.", HOLD20),
+    ("two addresses, the other street word has a dot", "CLOSED",
+     f"Our shops at 220 Pellagrix Rd. and {L} are permanently closed.", HOLD20),
+    ("two addresses, the other street has a dot inside", "CLOSED",
+     f"Our shops at 220 N. Pellagrix Rd and {L} are permanently closed.", HOLD20),
+    ("visit the listed one, then another shop closed", "CLOSED",
+     f"Visit us at {L}, our Pellagrix shop is permanently closed.", HOLD20),
+    ("open at the listed one while another closed", "CLOSED",
+     f"We are open at {L}, Pellagrix is permanently closed.", HOLD20),
+    ("the listed one is named, then another shop closed", "CLOSED",
+     f"We cut hair at {L} but the Pellagrix shop is permanently closed.", HOLD20),
+    ("the listed one, a dot, then another shop closed", "CLOSED",
+     f"We cut hair at {L}. Pellagrix is permanently closed.", HOLD20),
+    ("the same in lower case", "CLOSED", f"we cut hair at {L.lower()}. pellagrix is permanently closed.", HOLD20),
+    ("the listed one in a remark, then another shop closed", "CLOSED",
+     f"Hours at {L}: 9 to 5, Pellagrix is permanently closed.", HOLD20),
+    ("the listed one, then another shop closed in brackets", "CLOSED", f"{L} (Pellagrix is permanently closed)", HOLD20),
+    ("the closed shop is behind the listed one", "CLOSED", f"Our Pellagrix shop behind {L} is permanently closed.", HOLD20),
+    ("moved to a bigger shop, the listed one is empty", "MOVED", f"We moved to a bigger shop, {L} is empty.", HOLD20),
+    ("find us at the listed one, we have moved", "MOVED", f"Find us at {L}, we have moved.", HOLD20),
+    ("an announced closing of the listed shop", "CLOSED", f"Our shop at {L} will be permanently closed in May.", HOLD20),
+    ("another shop moved from across the street", "MOVED",
+     f"Our Pellagrix shop relocated from across the street from {L}.", HOLD20),
+    ("another shop moved next to the listed one", "MOVED", f"Our Pellagrix shop relocated next to {L}.", HOLD20),
+    ("moved to an unnamed place after years at the listed one", "MOVED",
+     f"We moved to Pellagrix after ten years at {L}.", HOLD20),
+    ("moved to the listed address, later moved on", "MOVED", f"We moved to {L} in 2015. We relocated to {O} in 2020.",
+     HOLD20),
+    ("moved to the listed address, which then closed", "MOVED",
+     f"We moved to {L} in 2015 and that shop is now permanently closed.", HOLD20),
+    ("moved to the listed one because another shop closed", "MOVED",
+     f"We moved to {L} because our Pellagrix shop is permanently closed.", HOLD20),
+    ("moved, visit the listed one", "MOVED", f"Our shop at {O} has relocated. Visit us at {L}.", HOLD20),
+    ("the listed shop has relocated to another address", "MOVED", f"Our shop at {L} has relocated to {O}.", HOLD20),
+    # ---- moved to the listed address
+    ("moved to the listed one, no other address", "MOVED", f"Our Pellagrix shop relocated to {L}.", TO_LISTED),
+    ("moved to the new shop at the listed address", "MOVED", f"We've moved to our new barbershop at {L}.", TO_LISTED),
+    ("moved from an address with a dot to the listed one", "MOVED", f"We moved from 220 Pellagrix Rd. to {L}.",
+     TO_LISTED),
+    ("moved to the listed one, the old shop closed", "MOVED",
+     f"We moved to {L}. Our shop at {O} is permanently closed.", TO_LISTED),
+    ("moved from another address and back to the listed one", "MOVED", f"We moved from {O} and back to {L}.", TO_LISTED),
+    # ---- dropped by the rules that already apply
+    ("negated", "CLOSED", f"Our shop at {L} is not permanently closed.", (ALL_PASS, {"negated": 1})),
+    ("no listed closing words", "CLOSED", f"Our shop at {L} is closed for repairs.", (ALL_PASS, {"wording": 1})),
+    ("'no longer open late'", "CLOSED", f"Our shop at {L} is no longer open late.", (ALL_PASS, {"wording": 1})),
+    ("we moved our booking", "MOVED", f"At {L} we moved our booking online.", (ALL_PASS, {"wording": 1})),
+]
+
 
 # ============================================================================================ scenarios
 def scenarios(qr):
@@ -484,6 +577,41 @@ def scenarios(qr):
     for name, kw, want, looks in ADVERSARIAL:
         got = show(build(qr, **kw)[0])
         ck(f"as written {name}: expected {want}, got {got} (looks like: {looks})", got == want)
+    for name, type_, line, want in RULING_20:
+        quote = line.replace("</p><p>", " ")
+        d = build(qr, add=[line], claims=[(type_, quote, {"status": "other_location"})])[0]
+        got = show(d), d.dropped
+        ck(f"ruling 20 {name}: expected {want}, got {got}", got == want)
+
+    def elsewhere(type_, line, quote=None, **k):         # (result, drop reasons) of one claim about another location
+        opt = {"status": "other_location", "person": k.pop("person", None), "page": k.pop("page", "p1")}
+        d = build(qr, add=[line], claims=[(type_, quote or line, opt)], **k)[0]
+        return show(d), d.dropped
+
+    shut, left = f"Our shop at {L} is permanently closed", f"We moved from {L} to {O}"
+    ck("ruling 20: a claim with a person is dropped, for both types",
+       elsewhere("CLOSED", f"Pellagrix: {shut}", person="Pellagrix") == (ALL_PASS, {"person": 1})
+       and elsewhere("MOVED", f"Pellagrix: {left}", person="Pellagrix") == (ALL_PASS, {"person": 1}))
+    ck("ruling 20: a quote that is not on the page, an unknown page and a page that fails C2 are dropped",
+       elsewhere("CLOSED", TEAM, shut) == (ALL_PASS, {"quote": 1})
+       and elsewhere("CLOSED", shut, page="p9") == (ALL_PASS, {"page": 1})
+       and elsewhere("CLOSED", shut, home_page=html([*HOME, shut], title="Ulverdane"))[1] == {"not_this_site": 5})
+    ck("ruling 20: a lead with no listed address drops the claim as before",
+       elsewhere("CLOSED", shut, lead={"address": None}) == NOT_HELD)
+    ck("ruling 20 cut quote: the ZIP and the other address are read from the page",
+       elsewhere("CLOSED", f"Permanently closed: {L}, Quistomere, NC 28299", f"Permanently closed: {L}") == NOT_HELD
+       and elsewhere("CLOSED", f"At {O}, not {L}, is permanently closed", f"{L}, is permanently closed") == HOLD20)
+    ck("ruling 20 cut quote: one that leaves the listed address out is dropped",
+       elsewhere("CLOSED", shut, "is permanently closed") == NOT_HELD)
+    ck("ruling 20: the statuses future and temporary are dropped as before, current and closed fail as before",
+       all(show(build(qr, **said("CLOSED", shut, status=s))[0]) == want for s, want in
+           (("future", ALL_PASS), ("temporary", ALL_PASS), ("current", F4), ("closed", F4))))
+    ck("ruling 20: other_location still drops the claim types that need current",
+       build(qr, **said("SALON_SERVICES", f"Women's color at {L}", status="other_location"))[0].dropped == {"status": 1})
+    d = build(qr, add=[f"Permanently closed: {L}"],
+              claims=[("CLOSED", f"Permanently closed: {L}", {"status": "other_location"})])[0]
+    ck("ruling 20: the quote that leaves test 4 undecided is in the evidence",
+       [e["claim"] for e in d.result["evidence"] if e["test"] == "operating"] == ["CLOSED"])
 
     P, D = qr.Place, datetime.date
     # ---- find_quote (C7)
@@ -711,6 +839,13 @@ def slowest():
             qualify_rules.check_claim(qualify_rules.Claim(type_, "p1", page.text, "current", None), {"p1": page}, facts,
                                       READ)
         worst = max(worst, time.monotonic() - t0)        # all 14 claim types, each quoting the whole page
+    for tail in (f"{L} ", f"{L} we moved ", f"{L} permanently closed. ", "we moved ", f"we moved to {L} ", "1 Main St we moved "):
+        text = (f"{L} and " + tail * page_fetch.MAX_CHARS_PER_LEAD)[:page_fetch.MAX_CHARS_PER_LEAD - 200]
+        page = read_site({"/": html([text])}).pages[0]
+        t0 = time.monotonic()
+        qualify_rules.check_claim(qualify_rules.Claim("MOVED", "p1", page.text, "other_location", None), {"p1": page},
+                                  qualify_rules.LeadFacts(**LEAD), READ)
+        worst = max(worst, time.monotonic() - t0)        # ruling 20
     return worst
 
 
@@ -799,7 +934,7 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
      "ruling 4"),
     ("R5 one good date is enough", "if dates and all(good):", "if dates and any(good):", "case t4: two dates, one too old"),
     ("R6 a renting word missing", '"leasing",', "", "ruling 6"),
-    ("R7 the model's status ignored", "if claim.status not in ACCEPTED_STATUS[claim.type]:", "if False:",
+    ("R7 the model's status ignored", "elif claim.status not in ACCEPTED_STATUS[claim.type]:", "elif False:",
      "ruling 7"),
     ("R8 negation ignored", "if not self.after_negation(m.start()) and not leave_out(m)]", "if not leave_out(m)]",
      "as written C5 'not a franchise'"),
@@ -829,6 +964,27 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
      "as written C6 'we moved our booking online'"),
     ("R16 a person on the claim ignored", 'elif t == "MOVED" and claim.person:', "elif False:",
      "case r16: a person on the claim"),
+    ("R20 the ruling removed", 'if claim.type in ("MOVED", "CLOSED") and claim.status == "other_location":', "if False:",
+     "ruling 20 the listed shop is closed"),
+    ("R20 any listed address in the quote fails", 'return "undecided", None                             # ruling 20.2',
+     'return "fail", None', "ruling 20 another is closed, visit the listed one, one sentence"),
+    ("R20 a different ZIP is the same place", "(not a.zip5 or not b.zip5 or a.zip5 == b.zip5)", "True",
+     "ruling 20 the listed street and number with another ZIP"),
+    ("R20 undecided claims do not reach test 4", '_of(cs, ("MOVED", "CLOSED"), "undecided")', "()",
+     "ruling 20 another is closed, visit the listed one, two sentences"),
+    ("R20 a move to the listed address holds test 4", 'return "moved_to_listed"                              # ruling 20.2',
+     'return "undecided", None', "ruling 20 moved from another address to the listed one"),
+    ("R20 another address in the sentence ignored", "same_place(p, listed) for _, _, p in by_sentence[n]", "True for _ in (0,)",
+     "ruling 20 two addresses, the other street word has a dot"),
+    ("R20 'from' the listed address ignored", 'ways[s] == "from"', "False", "ruling 20 moved from the listed address"),
+    ("R20 'across the street from' counts as from", "NOT_A_WAY) else", "()) else",
+     "ruling 20 another shop moved from across the street"),
+    ("R20 another clause between ignored", "_same_shop(q.raw[e:hit.start()], lead)", "True",
+     "ruling 20 the listed one is named, then another shop closed"),
+    ("R20 'visit us at' the listed address ignored", "not has_words(q.raw[max(0, s - CONTEXT_CHARS, starts[n]):s], NOT_THE_CLOSED)",
+     "True", "ruling 20 the closed shop is behind the listed one"),
+    ("R20 a person on the claim ignored", 'return "person"                                       # ruling 20',
+     "pass", "ruling 20: a claim with a person"),
     ("R17 a ranking counts as a number of locations", "at not in ranked and ", "", "as written C5 count of other"),
     ("R17 a ranking beside two counted locations passes", "    if ranking := _of(cs, (\"LOCATION_COUNT\",), \"ranking\"):",
      "    if ranking := ():", "case r17: undecided even when two locations"),

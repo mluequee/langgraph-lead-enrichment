@@ -28,8 +28,15 @@ Rulings made after Appendix C was committed, each behind one name (they go into 
   17  RANKING_BEFORE     C5(b): a count right after one of these leaves test 3 undecided, never a fail.
   18  _is_name_evidence  C2: a shown string of generic words only counts only when it equals the lead's name.
   19  _other_page_lists_locations   C5: a read page that fails C2 and shows 3 or more addresses leaves test 3 undecided.
+  20  _other_location_effect   C6: a MOVED or CLOSED claim with status other_location, when the quote holds the listed
+                         address. FAIL when that address is clearly the one closed or left: the only street address in the
+                         sentence and before the closing or moving words, or named as the place moved from. Dropped when
+                         the shop moved to it. Else UNDECIDED. An address is not clearly the closed one when any other
+                         word than the rest of the address and SAME_SHOP_WORDS stands between it and the closing or
+                         moving words, or when a word before it says it is open or only near (NOT_THE_CLOSED).
+                         Without the listed address, or with a person, the claim is dropped.
 
-Rulings 8 and 11 to 17 look at the page around the match (_Quoted), so cutting the quote cannot hide the words beside it.
+Rulings 8, 11 to 17 and 20 look at the page around the match (_Quoted), so cutting the quote cannot hide the words beside it.
 "Right after" and "right beside" mean spaces only between the words, on the same line.
 
 Word rules are applied as written: whole words, and no plural or spelling variant that a list does not hold.
@@ -37,7 +44,7 @@ eval/test_qualify_rules.py lists the answers that still look wrong.
 """
 import datetime as _dt
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -115,6 +122,11 @@ MOVED_ADVERBS = ("since", "now", "recently", "officially")                      
 MOVED_FORMS = MOVED_PHRASES + tuple(p.replace(" moved", f" {a} moved") for p in MOVED_PHRASES if p.endswith(" moved")
                                     for a in MOVED_ADVERBS)
 NOT_THE_SHOP = ("our booking", "our bookings", "our website", "our phone")                     # ruling 16
+SAME_SHOP_WORDS = ("shop", "barbershop", "location", "store", "is", "are", "was", "has", "have", "been", "now")   # ruling 20
+NOT_THE_CLOSED = ("visit", "find us", "see us", "join us", "open", "now at", "still",          # ruling 20
+                  "near", "by", "next to", "close to", "from", "beside", "behind", "opposite")
+NOT_A_WAY = ("next", "close", "across", "away", "far", "the street", "the road", "the corner", "short walk",      # ruling 20
+             "short drive", "minutes", "miles", "mile", "blocks", "block", "steps", "doors")
 
 FAIL_REASONS = {"barbershop": "NOT_BARBERSHOP", "storefront": "NO_STOREFRONT", "independent": "NOT_INDEPENDENT",
                 "operating": "NOT_OPERATING"}
@@ -238,6 +250,7 @@ class _Quoted:
     match are read from the page, so cutting the quote cannot hide them."""
 
     def __init__(self, before, quote, after):
+        self.raw = before[-CONTEXT_CHARS:] + quote + after[:CONTEXT_CHARS]      # addresses need the capitals
         before, self.quote = _plain(before[-CONTEXT_CHARS:]), _plain(quote)
         self.text = before + self.quote + _plain(after[:CONTEXT_CHARS])
         self.start, self.end = len(before), len(before) + len(self.quote)
@@ -568,6 +581,83 @@ def page_matches_lead(page: PageRead, lead: LeadFacts) -> bool:
 
 # --------------------------------------------------------------------------------------- one claim (C3 to C7)
 
+def _moving(q):
+    """C6. The moving words in the quote that count."""
+    return q.find(MOVED_FORMS, lambda m: m.group().endswith("moved") and q.precedes(m.end(), NOT_THE_SHOP))
+
+
+def _closing(q):
+    """C6. The closing words in the quote that count."""
+    return q.find(CLOSED_PHRASES, lambda m: m.group().endswith("open") and q.precedes(m.end(), STILL_OPEN_AFTER))
+
+
+# Ruling 20. A dot before a small letter or a digit may belong to "Rd.", so it does not end the sentence here.
+_CLEAR_END_RE = re.compile(r"\n|[.!?][\"')\]]*\s(?!\s*[a-z0-9])")
+_WAY_BESIDE_RE = re.compile(r"(?<!\w)(?:(?P<to>to|into)|from|out of)(?:\s+(?:a|an|the|our|new|newer|old|former|previous"
+                            r"|original|first|bigger|larger|shop|barbershop|location|store|home|spot|space|place|address"
+                            r"|at|on|in))*[\s:]+\Z")
+
+
+def _way_to(q, pos):
+    """Ruling 20. "to" or "from" when the address at pos is named as the place moved to or from, else ""."""
+    cut = max(0, pos - CONTEXT_CHARS)
+    m = _WAY_BESIDE_RE.search(q.text[cut:pos])
+    return "" if m is None or q.follows(cut + m.start(), NOT_A_WAY) else "to" if m["to"] else "from"
+
+
+_STATE_RE = re.compile(r"\b(?:[A-Z]\.?[A-Z]\b\.?|" + _STATE_NAMES + r")")
+
+
+def _same_shop(gap, lead):
+    """Ruling 20. True when gap, the text between the listed address and the closing or moving words, names nothing else:
+    it holds the rest of the address and SAME_SHOP_WORDS only, or just "we"."""
+    if len(gap) > CONTEXT_CHARS:
+        return False
+    if tail := _TAIL_RE.match(gap):
+        gap = gap[tail.end():]
+    words = _TOKEN_RE.findall(_plain(_STATE_RE.sub(" ", re.sub(_UNIT, " ", gap))))
+    return gap.strip() == "we" or set(words) <= {*SAME_SHOP_WORDS, *_TOKEN_RE.findall(_plain(lead.city or ""))}
+
+
+def _other_location_effect(claim, q, lead):
+    """Ruling 20, for a MOVED or CLOSED claim with status other_location. Returns what _effect returns."""
+    found, listed = _find_places(q.raw), listed_place(lead)
+    here = [(s, e) for s, e, p in found if listed and same_place(p, listed) and q.start <= s and e <= q.end]
+    if not here:
+        return "status"
+    if claim.person:
+        return "person"                                       # ruling 20
+    moving, closing = _moving(q), _closing(q)
+    hits = sorted(moving + closing, key=lambda m: m.start())
+    if not hits:
+        return "negated" if q.negated else "wording"
+    ends = [m.end() for m in _CLEAR_END_RE.finditer(q.raw)]
+    starts, by_sentence = [0, *ends], defaultdict(list)
+
+    def sentence(pos):
+        return bisect_right(ends, pos)
+
+    for place in found:
+        by_sentence[sentence(place[1] - 1)].append(place)
+    alone = {n for n in by_sentence if all(same_place(p, listed) for _, _, p in by_sentence[n])}
+    ways = {s: _way_to(q, s) for s, _ in here}
+    moved_in, closed_in = ({sentence(m.start()) for m in ms} for ms in (moving, closing))
+    if moving and not any(sentence(e - 1) in closed_in for _, e in here) and any(
+            ways[s] == "to" and s >= moving[-1].end() and sentence(e - 1) == sentence(moving[-1].start()) for s, e in here):
+        return "moved_to_listed"                              # ruling 20.2
+    if "to" not in ways.values() and any(ways[s] == "from" and sentence(e - 1) in moved_in for s, e in here):
+        return "fail", None
+    at = [m.start() for m in hits]
+    for s, e in here:
+        n, i = sentence(e - 1), bisect_left(at, e)
+        hit = hits[i] if i < len(hits) else None              # the first closing or moving words after the address
+        if hit and n in alone and sentence(hit.start()) == n and ways[s] != "to" \
+                and _same_shop(q.raw[e:hit.start()], lead) \
+                and not has_words(q.raw[max(0, s - CONTEXT_CHARS, starts[n]):s], NOT_THE_CLOSED):
+            return "fail", None
+    return "undecided", None                             # ruling 20.2
+
+
 def _effect(claim, q, quote, places, lead, read_date):
     """(effect, date) of a claim whose quote is on the page, or the drop reason as a str. q is the quote on its page."""
     t = claim.type
@@ -629,11 +719,11 @@ def _effect(claim, q, quote, places, lead, read_date):
     elif t == "MOVED" and claim.person:                  # ruling 16: one barber moved, not the shop
         return "person"
     else:                                                # MOVED or CLOSED: one list of statements in C6
-        moved = q.find(MOVED_FORMS, lambda m: m.group().endswith("moved") and q.precedes(m.end(), NOT_THE_SHOP))
+        moved = _moving(q)
         if moved:
             to_listed = moved_to_listed(quote, listed_place(lead), moved[0].end() - q.start)
             return "moved_to_listed" if to_listed else ("fail", None)
-        if q.find(CLOSED_PHRASES, lambda m: m.group().endswith("open") and q.precedes(m.end(), STILL_OPEN_AFTER)):
+        if _closing(q):
             return "fail", None
     return "negated" if q.negated else "wording"
 
@@ -644,7 +734,10 @@ def check_claim(claim: Claim, pages: Mapping[str, PageRead], lead: LeadFacts,
     "wording", "negated", "address", "date", "person" or "moved_to_listed"."""
     if claim.type not in CLAIM_TYPES:
         return "type"
-    if claim.status not in ACCEPTED_STATUS[claim.type]:
+    elsewhere = False
+    if claim.type in ("MOVED", "CLOSED") and claim.status == "other_location":
+        elsewhere = True                                 # ruling 20
+    elif claim.status not in ACCEPTED_STATUS[claim.type]:
         return "status"
     page = pages.get(claim.page_id)
     if page is None or not was_read(page):
@@ -658,7 +751,8 @@ def check_claim(claim: Claim, pages: Mapping[str, PageRead], lead: LeadFacts,
     places = tuple(extract_places(quote))
     words = without_unit_numbers(quote) if claim.type == "SALON_SUITE" else quote
     q = _Quoted(page.text[:span[0]], words, page.text[span[1]:])
-    effect = _effect(claim, q, quote, places, lead, read_date)
+    effect = _other_location_effect(claim, q, lead) if elsewhere else \
+        _effect(claim, q, quote, places, lead, read_date)
     if isinstance(effect, str):
         return effect
     return CheckedClaim(claim, effect[0], quote, *span, places, effect[1])
@@ -745,7 +839,8 @@ def test_not_chain(cs: Sequence[CheckedClaim], site: SiteRead, other_page: bool 
 
 def test_operating(cs: Sequence[CheckedClaim]) -> TestResult:
     """C6. The address on the page is not compared with the listed one here."""
-    return _verdict(_of(cs, ("MOVED", "CLOSED"), "fail"), (), _of(cs, ("DATED_POST",), "pass"), "quote")
+    return _verdict(_of(cs, ("MOVED", "CLOSED"), "fail"), _of(cs, ("MOVED", "CLOSED"), "undecided"),
+                    _of(cs, ("DATED_POST",), "pass"), "quote")
 
 
 # ------------------------------------------------------------------------------------------------- decision
