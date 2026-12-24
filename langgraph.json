@@ -5,6 +5,7 @@
   },
   "env": {
     "LANGSMITH_TRACING": "false",
-    "E2E_OWNER_MODE": "stub"
+    "E2E_OWNER_MODE": "stub",
+    "E2E_QUALIFY_MODE": "stub"
   }
 }

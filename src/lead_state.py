@@ -7,10 +7,10 @@ Every source field (name, address, phone, website, ...) is a `SourceField`: the 
 it was read and the text it was read from. A delivered value without that provenance cannot pass the protocol's
 field evidence check (section 6).
 
-`validate_qualify()` holds the Appendix A combinations. Qualify itself is a placeholder in phase 1.
+`validate_qualify()` holds the Appendix A combinations. The qualify stage is src/qualify_stage.py.
 """
 import operator
-from typing import Annotated, Literal, TypedDict, get_args
+from typing import Annotated, Literal, NotRequired, TypedDict, get_args
 
 # ---- source fields -----------------------------------------------------------------------------------------
 
@@ -54,7 +54,18 @@ class QualifyResult(TypedDict):
     decision: QualifyDecision | None
     reason_code: QualifyReason | None  # qualified -> None; not_qualified -> one of the 5 fail codes; unsure -> "UNSURE"
     unsure_test: QualifyTest | None    # set only when reason_code == "UNSURE"
-    evidence: list[dict]               # {url, retrieved_at, source_text}
+    evidence: list[dict]               # {url, retrieved_at, source_text, test, claim, quote}
+    # Phase 3 (src/qualify_stage.py to_result): what the decision rests on. validate_qualify does not look at these.
+    tests: NotRequired[dict[str, dict]]          # test -> {result: pass|fail|undecided, note}
+    site: NotRequired[str]                       # own | none | not_permitted
+    reads: NotRequired[list[dict]]               # one per page: page_id, kind, url, final_url, outcome, detail,
+    #                                              retrieved_at, sha256, matches_lead (C2; None when it was not read)
+    chars_cut: NotRequired[int]
+    read_failed: NotRequired[bool]               # C9, the model call included
+    model_error: NotRequired[str | None]         # a fixed code
+    usage: NotRequired[dict | None]              # model, input_tokens, output_tokens, usd (None: not known), prompt_version
+    address_differs: NotRequired[bool | None]    # C6: recorded, used by no rule
+    dropped: NotRequired[dict[str, int]]         # C7: drop reason -> count
 
 
 def validate_qualify(result) -> None:

@@ -12,11 +12,15 @@ JSON of the answer shape. Everything else is a failed call: claims None and a sh
 here and not taken from LangChain's "parsed", because LangChain's JSON parser repairs a cut-off answer into a shorter
 list. No error, and no exception from ask, holds page text, an answer or a name.
 
+A refused account (sign-in or billing) has its own code, ACCOUNT: it is not about this lead, and qualify_stage stops the
+run on it (protocol section 10).
+
 Cost: a call whose token counts are not known has usd None, never 0. Only a lead with no request costs 0.
 
 langchain_anthropic is imported in make_client only, so a stub run never loads it.
 """
 import hashlib
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -33,6 +37,7 @@ MAX_OUTPUT_TOKENS = 4096
 MODEL_TIMEOUT_S = 100.0           # per network step (connect, send, wait for the answer), not for the whole call
 USD_PER_M_INPUT, USD_PER_M_OUTPUT = 2.0, 10.0
 PROMPT_VERSION = "qualify-1"
+ACCOUNT = "account"               # the error code of a refused account
 
 
 # The answer shape. No docstrings here: they would be sent with the schema.
@@ -68,7 +73,7 @@ UNKNOWN_USAGE = ModelUsage(None, None, None, None)
 class ModelAnswer:
     claims: tuple[Claim, ...] | None      # None: the call failed or the answer is invalid (C9)
     error: str | None                     # None, "timeout", "connection", "http_<status>", "call_failed", "max_tokens",
-    #                                       "refusal", "stop_reason" or "bad_shape"
+    #                                       "refusal", "stop_reason", "bad_shape" or ACCOUNT
     usage: ModelUsage
 
 
@@ -192,6 +197,24 @@ def _usage(raw):
     return ModelUsage(model, tokens_in, tokens_out, cost_usd(tokens_in, tokens_out))
 
 
+# A spend limit set in the Console, or no credit left, is a 400 that only its message tells apart.
+_ACCOUNT_400 = re.compile(r"credit balance is too low|reached your (?:\w+ ){0,2}API usage limits", re.I)
+
+
+def _account_refused(error):
+    """Is this error answer about sign-in or billing? The monthly spend cap is a 429 with its own error code (the SDK has
+    no class for it); a 429 without that code is a rate limit. The error's text is matched and never kept."""
+    status = error.status_code
+    if status in (401, 402, 403):
+        return True
+    if status == 429:
+        part = error.body                                # a dict, or a text when the answer was not JSON
+        for name in ("error", "details"):
+            part = part.get(name) if isinstance(part, dict) else None
+        return isinstance(part, dict) and part.get("error_code") == "enforced_spend_limit_reached"
+    return status == 400 and _ACCOUNT_400.search(error.message) is not None
+
+
 def _error_code(error):
     """A fixed code. The error's own text may repeat the request."""
     import anthropic
@@ -200,7 +223,7 @@ def _error_code(error):
     if isinstance(error, anthropic.APIConnectionError):
         return "connection"
     if isinstance(error, anthropic.APIStatusError):
-        return f"http_{error.status_code}"
+        return ACCOUNT if _account_refused(error) else f"http_{error.status_code}"
     return "call_failed"
 
 

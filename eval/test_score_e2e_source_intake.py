@@ -110,7 +110,8 @@ try:
             "SELECT lead_key, status, route, intake_json, stage_status_json, code_commit, finished_at "
             "FROM graph_results WHERE graph_run_id = 'gr-score'").fetchall():
         old = pre_b12(json.loads(ij))
-        cx.execute("INSERT INTO graph_results VALUES ('gr-pre', ?, ?, ?, ?, ?, ?, ?, ?)",
+        cx.execute("INSERT INTO graph_results(graph_run_id, lead_key, status, route, intake_json, reason_codes_json, "
+                   "stage_status_json, code_commit, finished_at) VALUES ('gr-pre', ?, ?, ?, ?, ?, ?, ?, ?)",
                    (lk, st_, ro, e2e_db.canonical_json(old), e2e_db.canonical_json(old["reasons"]), ss, cc, fa))
         n_pre += 1
     cx.commit()

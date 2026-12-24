@@ -99,9 +99,32 @@ def message(text, stop="end_turn", usage=USAGE, model="claude-sonnet-5-test", **
     return httpx.Response(200, json={k: v for k, v in body.items() if v != "leave out"})
 
 
-def failure(status):
-    """An error answer whose text repeats page text, as a service may do."""
-    return httpx.Response(status, json={"type": "error", "error": {"type": "x_error", "message": f"bad: {SECRET} {INJECT}"}})
+def failure(status, text="bad:", **more):
+    """An error answer in the API's shape, whose text repeats page text, as a service may do."""
+    return httpx.Response(status, json={"type": "error", "error": {"type": "x_error", "message": f"{text} {SECRET} {INJECT}", **more}})
+
+
+SPEND_LIMIT = {"error_code": "enforced_spend_limit_reached"}
+LOW_CREDIT = "Your credit balance is too low to access the Anthropic API."
+ACCOUNT_FAILURES = {     # sign-in or billing (protocol section 10): shapes of the API's error page, 2026-12-23
+    "HTTP 401": failure(401), "HTTP 402": failure(402), "HTTP 403": failure(403),
+    "HTTP 401, not JSON": httpx.Response(401, text=SECRET),
+    "HTTP 429, monthly spend cap": failure(429, "You have reached your API usage limits:", details=SPEND_LIMIT),
+    "HTTP 400, credit balance": failure(400, LOW_CREDIT),
+    "HTTP 400, own usage limit": failure(400, "You have reached your specified API usage limits."),
+    "HTTP 400, workspace usage limit": failure(400, "You have reached your specified workspace API usage limits."),
+}
+OTHER_FAILURES = {       # name -> (answer, code): one failed call, the run goes on
+    **{f"HTTP {s}": (failure(s), f"http_{s}") for s in (400, 404, 413, 429, 500, 503, 529)},
+    "HTTP 400, prompt too long (LangChain's own error type)": (failure(400, "prompt is too long"), "http_400"),
+    "HTTP 400, limits of something else": (failure(400, "This request is over the usage limits of a tool."), "http_400"),
+    "HTTP 429, another error code": (failure(429, details={"error_code": "schema_compilation_rate_limit_exceeded"}), "http_429"),
+    "HTTP 429, details null": (failure(429, details=None), "http_429"),
+    "HTTP 429, error is a text": (httpx.Response(429, json={"error": SECRET}), "http_429"),
+    "HTTP 429, a list": (httpx.Response(429, json=[SECRET]), "http_429"),
+    "HTTP 429, not JSON": (httpx.Response(429, text=SECRET), "http_429"),
+    "HTTP 500 with the words of a billing error": (failure(500, LOW_CREDIT, details=SPEND_LIMIT), "http_500"),
+}
 
 
 def raises(error):
@@ -279,10 +302,15 @@ def answers(qm):
 
 
 def errors(qm):
-    for status in (400, 401, 429, 500, 529):
-        a, n = ask(qm, failure(status))
-        yield f"error: HTTP {status}, one request only", is_failed(a, f"http_{status}") and n == 1
-        yield f"error: HTTP {status} has an unknown cost, not 0", a.usage == qm.ModelUsage(None, None, None, None)
+    for name, (response, code) in OTHER_FAILURES.items():
+        a, n = ask(qm, response)
+        yield f"error: {name}, one request only", is_failed(a, code) and n == 1
+        yield f"error: {name} has an unknown cost, not 0", a.usage == qm.ModelUsage(None, None, None, None)
+    for name, response in ACCOUNT_FAILURES.items():
+        a, n = ask(qm, response)
+        yield f"account: {name}, one request only", is_failed(a, "account") and n == 1
+        yield f"account: {name}: unknown cost, and no text of the error", a.usage == qm.ModelUsage(None, None, None, None) \
+            and SECRET not in repr(a).lower()
     for name, error, code in (("timeout", httpx.ReadTimeout, "timeout"), ("no connection", httpx.ConnectError, "connection")):
         a, n = ask(qm, raises(error))
         yield f"error: {name}, one request only", is_failed(a, code) and n == 1
@@ -444,6 +472,14 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
     ("extra fields allowed", 'ConfigDict(extra="forbid")', 'ConfigDict(extra="ignore")', "invalid: extra field"),
     ("tracing left as it is", "tracing_context(enabled=False)", "tracing_context()", "privacy: tracing is off"),
     ("effort left out", "effort=EFFORT, ", "", "body: effort medium"),
+    # ---- account failures
+    ("a refused key is one failed call", "in (401, 402, 403)", "in (402, 403)", "account: HTTP 401, one request"),
+    ("the spend cap taken for a rate limit", '== "enforced_spend_limit_reached"', '== "x"', "account: HTTP 429, monthly"),
+    ("every rate limit stops the run", "if status == 429:", "if status == 429:\n        return True\n    if False:",
+     "error: HTTP 429, one request only"),
+    ("the credit balance not recognized", "credit balance is too low|", "", "account: HTTP 400, credit balance"),
+    ("the usage limits not recognized", "|reached your (?:\\w+ ){0,2}API usage limits", "", "account: HTTP 400, own usage limit"),
+    ("every 400 stops the run", "return status == 400 and", "return status == 400 or", "error: HTTP 400, one request only"),
 ]
 
 

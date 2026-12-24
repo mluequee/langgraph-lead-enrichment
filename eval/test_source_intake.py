@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import copy
 import io
+import json
 import logging
 import os
 import socket
@@ -645,13 +646,11 @@ from langgraph.graph.state import CompiledStateGraph  # noqa: E402
 check("studio: studio_graph is compiled with no checkpointer and holds the intake branch",
       isinstance(lead_graph.studio_graph, CompiledStateGraph) and lead_graph.studio_graph.checkpointer is None
       and "intake" in lead_graph.studio_graph.builder.branches)
-_lj_work = subprocess.run(["git", "-C", ROOT, "hash-object", "langgraph.json"], capture_output=True,
-                          text=True).stdout.strip()
-_lj_head = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD:langgraph.json"], capture_output=True,
-                          text=True).stdout.strip()
-_lj_diff = subprocess.run(["git", "-C", ROOT, "diff", "--quiet", "HEAD", "--", "langgraph.json"]).returncode
-check("studio: langgraph.json is unchanged against git HEAD (same blob, no diff)",
-      bool(_lj_work) and _lj_work == _lj_head and _lj_diff == 0)
+with open(os.path.join(ROOT, "langgraph.json"), encoding="utf-8") as fh:
+    _lj = json.load(fh)
+check("studio: langgraph.json loads this graph with tracing off, owner and qualify pinned to stub, and nothing else",
+      _lj == {"dependencies": ["."], "graphs": {"lead_graph": "./src/lead_graph.py:studio_graph"},
+              "env": {"LANGSMITH_TRACING": "false", "E2E_OWNER_MODE": "stub", "E2E_QUALIFY_MODE": "stub"}})
 
 # ---- no name in any captured graph output
 _all = "\n".join(ALL_GRAPH_OUT).lower()

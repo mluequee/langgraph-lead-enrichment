@@ -2,6 +2,7 @@
 
     intake -> qualify -> owner -> contact -> score_route -> crm_sync -> END      (all nodes async)
     intake -- skip --------------------------> score_route
+    qualify -- not_qualified ----------------> score_route
 
 Phase 2: intake applies the Appendix B8 rules as amended by B12 (src/source_intake.py): intake = {decision, reasons,
 flags}, stage status 'ok'. A skipped lead gets the skip reasons as reason codes, qualify, owner and contact
@@ -9,20 +10,26 @@ flags}, stage status 'ok'. A skipped lead gets the skip reasons as reason codes,
 reasons: a skipped lead ends status 'ok' with route None (its route name is Appendix E's, later). Flags (B12(c)) are
 recorded in intake only: they add no reason code, set no route and do not stop a kept lead going on to qualify.
 
+Phase 3: qualify (src/qualify_stage.py; protocol Appendix C) is the stub unless a runner is passed in; the stub is
+qualify_node, a placeholder that decides nothing. Routing (C10): not_qualified carries its reason code, marks owner and
+contact 'skipped' and goes to score_route like an intake skip (status 'ok', route None). unsure carries UNSURE, and
+QUALIFY_READ_FAILED after a failed read (C9), goes on to owner and contact, and ends needs_review.
+
 Phase 1: every other stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
 bookkeeping: score_route sends a lead that carries an error or a forced-review reason to route 'needs_review'
 (status needs_review unless it is already error), and crm_sync, the last node, marks a lead still 'running' as 'ok'.
 Owner wraps the frozen Get Persons graph (src/owner_node.py); its runner is the stub unless E2E_OWNER_MODE is
 exactly 'live', or a runner is passed in.
 
-Timeouts and failures (plan P3, P4): every node has a 30 s timeout, owner TimeoutPolicy(run_timeout=900); no retry
+Timeouts and failures (plan P3, P4): every node has a 30 s timeout, qualify 180 s, owner TimeoutPolicy(run_timeout=900); no retry
 policy (a paid call is never retried). A node that raises or times out goes to `on_node_error`, which sets
 route=needs_review, status=error, a reason NODE_TIMEOUT:<node> or NODE_ERROR:<node>:<ExceptionType>, marks the
 stages in between 'skipped', and jumps to score_route (a score_route failure goes to crm_sync; a crm_sync failure
 ends the run). A failed lead is never excluded: it counts in N (protocol section 10).
 
 What the handler does NOT catch (verified in langgraph 1.2.10, pregel/_runner.py: a one-task step catches only
-`Exception`): a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, a custom BaseException),
+`Exception`): a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, a custom BaseException
+such as qualify_stage.RunStop: the spend cap, a refused account),
 GraphBubbleUp control flow, cancellation from outside, and a killed process. Those are infrastructure stops: the
 run stops, and run_leads(resume=True) continues it from the checkpoint.
 
@@ -31,7 +38,8 @@ before the next starts; with the default "async" a killed process left no checkp
 owner again and pay twice).
 
 `studio_graph` is what `langgraph dev` loads (langgraph.json): no checkpointer (the dev server supplies its own),
-owner stub unless E2E_OWNER_MODE is exactly 'live' (langgraph.json pins 'stub').
+owner stub unless E2E_OWNER_MODE is exactly 'live' (langgraph.json pins 'stub'). E2E_QUALIFY_MODE is pinned to 'stub'
+too; 'live' is refused here, because a live qualify needs a spend meter (e2e_run.py --qualify live).
 """
 import os
 import sys
@@ -47,14 +55,16 @@ from langgraph.types import Command, TimeoutPolicy           # noqa: E402
 
 import lead_state                                            # noqa: E402
 import owner_node                                            # noqa: E402
+import qualify_stage                                         # noqa: E402
 import source_intake                                         # noqa: E402
 from lead_state import STAGES, LeadState                     # noqa: E402
 
 DEFAULT_TIMEOUT = 30.0
 OWNER_TIMEOUT = TimeoutPolicy(run_timeout=900)
+QUALIFY_TIMEOUT = TimeoutPolicy(run_timeout=180)
 DURABILITY = "sync"
 DEFAULT_CHECKPOINT_PATH = os.path.join(ROOT, "data", "e2e", "checkpoints", "lead_graph.sqlite")
-FORCED_REVIEW_REASONS = (owner_node.OWNER_GP_ERROR,)
+FORCED_REVIEW_REASONS = (owner_node.OWNER_GP_ERROR, "UNSURE", qualify_stage.QUALIFY_READ_FAILED)
 FORCED_REVIEW_PREFIXES = ("NODE_TIMEOUT:", "NODE_ERROR:")
 
 
@@ -91,11 +101,38 @@ def intake_route(state) -> str:
 INTAKE_PATH_MAP = {"keep": "qualify", "skip": "score_route"}
 
 
-# ---- placeholders ------------------------------------------------------------------------------------------
-
+# ---- qualify (phase 3; protocol Appendix C, C10) -------------------------------------------------------------
 
 async def qualify_node(state):
+    """The stub: no request, no decision."""
     return {"stage_status": {"qualify": "placeholder"}}
+
+
+def make_qualify_node(runner):
+    if getattr(runner, "is_stub", False):
+        return qualify_node
+
+    async def qualify(state):
+        q = await runner(state)
+        out = {"qualify": q, "stage_status": {"qualify": "ok"}}
+        if q["decision"] == "not_qualified":
+            out["reason_codes"] = [q["reason_code"]]
+            out["stage_status"].update({"owner": "skipped", "contact": "skipped"})
+        elif q["decision"] == "unsure":
+            out["reason_codes"] = ["UNSURE"] + [qualify_stage.QUALIFY_READ_FAILED] * q["read_failed"]
+        return out
+    return qualify
+
+
+def qualify_route(state) -> str:
+    """Conditional edge after qualify: 'stop' -> score_route for a not_qualified lead, anything else -> owner."""
+    return "stop" if (state.get("qualify") or {}).get("decision") == "not_qualified" else "go"
+
+
+QUALIFY_PATH_MAP = {"go": "owner", "stop": "score_route"}
+
+
+# ---- placeholders ------------------------------------------------------------------------------------------
 
 
 async def contact_node(state):
@@ -162,15 +199,19 @@ async def on_node_error(state, error: NodeError) -> Command:
 
 # ---- build -------------------------------------------------------------------------------------------------
 
-def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None):
+def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualify_runner=None):
     """Compile the lead graph. A fresh builder every call (compile() adds the default error-handler node to its
     builder, so one builder cannot be compiled twice).
 
     owner_runner: async callable(state) -> OwnerOutput; None means the mode in E2E_OWNER_MODE (stub unless 'live').
-    timeouts: {node name or 'default': seconds | TimeoutPolicy}, overriding 30 s and owner's 900 s."""
+    qualify_runner: async callable(state) -> QualifyResult; None means the mode in E2E_QUALIFY_MODE (stub unless 'live',
+    and 'live' raises ValueError: it needs a spend meter).
+    timeouts: {node name or 'default': seconds | TimeoutPolicy}, overriding 30 s, qualify's 180 s and owner's 900 s."""
     runner = owner_runner if owner_runner is not None else owner_node.runner_for_mode(os.environ.get("E2E_OWNER_MODE"))
-    t = {"default": DEFAULT_TIMEOUT, "owner": OWNER_TIMEOUT, **(timeouts or {})}
-    nodes = {"intake": intake_node, "qualify": qualify_node, "owner": make_owner_node(runner),
+    q_runner = qualify_runner if qualify_runner is not None else \
+        qualify_stage.runner_for_mode(os.environ.get("E2E_QUALIFY_MODE"))
+    t = {"default": DEFAULT_TIMEOUT, "qualify": QUALIFY_TIMEOUT, "owner": OWNER_TIMEOUT, **(timeouts or {})}
+    nodes = {"intake": intake_node, "qualify": make_qualify_node(q_runner), "owner": make_owner_node(runner),
              "contact": contact_node, "score_route": score_route_node, "crm_sync": crm_sync_node}
     b = StateGraph(LeadState)
     b.set_node_defaults(error_handler=on_node_error, timeout=t["default"])
@@ -178,7 +219,8 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None):
         b.add_node(name, nodes[name], timeout=t.get(name))
     b.add_edge(START, STAGES[0])
     b.add_conditional_edges("intake", intake_route, INTAKE_PATH_MAP)
-    for a, z in zip(STAGES[1:], STAGES[2:]):
+    b.add_conditional_edges("qualify", qualify_route, QUALIFY_PATH_MAP)
+    for a, z in zip(STAGES[2:], STAGES[3:]):
         b.add_edge(a, z)
     b.add_edge(STAGES[-1], END)
     return b.compile(checkpointer=checkpointer)
@@ -186,7 +228,8 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None):
 
 # ---- batch helper ------------------------------------------------------------------------------------------
 
-async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False, owner_runner=None, timeouts=None):
+async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False, owner_runner=None, timeouts=None,
+                    qualify_runner=None):
     """Run each lead through the graph with a checkpoint per lead (thread_id = lead_key). Prints counts only.
 
     resume=False: the checkpoint file must not exist (protocol section 10: a new, empty file for a run).
@@ -214,7 +257,8 @@ async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False
     counts = {"leads": len(leads), "fresh": 0, "resumed": 0, "already_finished": 0}
     states = {}
     async with AsyncSqliteSaver.from_conn_string(checkpoint_path) as saver:
-        g = build_lead_graph(checkpointer=saver, owner_runner=owner_runner, timeouts=timeouts)
+        g = build_lead_graph(checkpointer=saver, owner_runner=owner_runner, timeouts=timeouts,
+                             qualify_runner=qualify_runner)
         for lead in leads:
             config = {"configurable": {"thread_id": lead["lead_key"]}}
             if resume:
@@ -238,6 +282,20 @@ async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False
           f"needs_review {counts['status_needs_review']}, error {counts['status_error']}, "
           f"running {counts['status_running']}")
     return {"counts": counts, "states": states}
+
+
+async def checkpoint_counts(lead_keys, checkpoint_path):
+    """How far a stopped run got, read from its checkpoint file: {"finished", "unfinished", "not_started"}. Runs no
+    lead."""
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+    n = {"finished": 0, "unfinished": 0, "not_started": 0}
+    async with AsyncSqliteSaver.from_conn_string(checkpoint_path) as saver:
+        g = build_lead_graph(checkpointer=saver, owner_runner=owner_node.StubRunner(),
+                             qualify_runner=qualify_stage.StubQualifyRunner())
+        for key in lead_keys:
+            snap = await g.aget_state({"configurable": {"thread_id": key}})
+            n["not_started" if snap.created_at is None else "unfinished" if snap.next else "finished"] += 1
+    return n
 
 
 # ---- Studio ------------------------------------------------------------------------------------------------

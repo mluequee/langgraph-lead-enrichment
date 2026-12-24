@@ -2,6 +2,7 @@
 graph_results. Counts only on the console.
 
     venv\\Scripts\\python src\\e2e_run.py --area charlotte_dev [--keys-file <path>] [--graph-run-id <id>] [--owner stub]
+        [--qualify stub]
 
 --area          required; a registered area (source_areas.AREAS) only.
 --keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's frame
@@ -11,6 +12,13 @@ graph_results. Counts only on the console.
 --graph-run-id  default graph-<UTC yyyymmddThhmmssZ>-<8 hex>. Letters, digits, '.', '_' and '-' only.
 --owner         stub (default, $0) or live. live refuses to start unless --i-accept-cost is also given; it is the
                 real Get Persons (Brave and Anthropic spend). Gemini is never touched here.
+--qualify       stub (default, $0, no request) or live: reads each lead's own website and makes one model call for it
+                (protocol Appendix C). live needs --i-accept-cost too.
+--spend-cap     USD, for --qualify live only; default 4.00 and never above it (C14). It covers the qualify model calls,
+                not --owner live. The amounts go to <checkpoints>/<id>.spend.txt, so a resume keeps the total. At the
+                cap the run stops with counts and exit 2 and writes no row; the one --resume continues it, and it needs
+                a higher --spend-cap to get further. A model API that refuses the account (sign-in or billing) stops
+                the run the same way.
 --resume        continue an interrupted run (protocol section 10: one resume, logged with its reason). Needs
                 --graph-run-id of a run whose checkpoint file exists and that has NO graph_results rows, and
                 --resume-reason "<text>" (letters, digits, spaces, '.', ',' and '-'; 5 to 120 characters, starting with a
@@ -20,7 +28,8 @@ graph_results. Counts only on the console.
                 same id is refused. lead_graph.run_leads(resume=True) then skips finished leads, continues unfinished
                 ones from their checkpoint and runs leads with no checkpoint fresh.
 
-Flow: open <area data folder>/e2e.db (it must exist: the sourcing job writes it), refuse a graph run id that already
+Flow: with --qualify live build the model client first, and stop if that fails, before anything is written. Then open
+<area data folder>/e2e.db (it must exist: the sourcing job writes it; opening migrates an older schema), refuse a graph run id that already
 has graph_results rows, refuse an existing checkpoint file <area data folder>/checkpoints/<graph run id>.sqlite, build
 each lead's state with e2e_db.lead_to_state, run lead_graph.run_leads on a NEW checkpoint file, write every final
 state with e2e_db.write_graph_result inside ONE transaction (a failure mid-write rolls back: 0 rows for the graph run
@@ -29,11 +38,13 @@ anything is written. code_commit is
 recorded as source_job records it (git rev-parse HEAD).
 
 Console: counts, reason codes and the graph run id only; never a business name, an owner name or a lead key. Skip
-lines count real skips only (protocol B12(a)); flag codes (B12(c)) get their own "flags by reason" line.
+lines count real skips only (protocol B12(a)); flag codes (B12(c)) get their own "flags by reason" line. A live qualify
+adds its decisions, reason codes, reads and spend.
 """
 import argparse
 import asyncio
 import collections
+import contextlib
 import datetime as _dt
 import os
 import re
@@ -48,6 +59,7 @@ import e2e_db              # noqa: E402
 import lead_graph          # noqa: E402
 import lead_state          # noqa: E402
 import owner_node          # noqa: E402
+import qualify_stage       # noqa: E402
 import source_areas        # noqa: E402
 import source_job          # noqa: E402
 
@@ -55,7 +67,7 @@ EXIT_OK = 0
 EXIT_STOP = 2
 RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 RESUME_REASON_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,-]{4,119}")
-COST_FLAG = "--i-accept-cost"
+COST_FLAG = qualify_stage.COST_FLAG
 
 
 def new_graph_run_id():
@@ -72,6 +84,10 @@ def keys_manifest_path(data_dir, graph_run_id):
 
 def resume_log_path(data_dir, graph_run_id):
     return os.path.join(data_dir, "checkpoints", f"{graph_run_id}.resume.txt")
+
+
+def spend_ledger_path(data_dir, graph_run_id):
+    return os.path.join(data_dir, "checkpoints", f"{graph_run_id}.spend.txt")
 
 
 def keys_manifest_text(keys):
@@ -131,6 +147,40 @@ def summarize(states):
             "status": {k: status[k] for k in ("ok", "needs_review", "error", "running") if status[k]}}
 
 
+def _counted(counter, order=None):
+    names = [k for k in order if counter[k]] if order else sorted(counter)
+    return "   ".join(f"{k} {counter[k]}" for k in names) or "none"
+
+
+def qualify_lines(states):
+    """The console lines of a live qualify: counts and fixed codes only."""
+    results = [s["qualify"] for s in states if s.get("qualify")]
+    decisions = collections.Counter(q["decision"] for q in results)
+    codes = collections.Counter(q["reason_code"] for q in results if q["reason_code"])
+    codes.update(c for s in states for c in s.get("reason_codes") or [] if c == qualify_stage.QUALIFY_READ_FAILED)
+    sites = collections.Counter(q["site"] for q in results)
+    dropped = collections.Counter()
+    for q in results:
+        dropped.update(q["dropped"])
+    return [
+        "qualify live: " + "   ".join(f"{d} {decisions[d]}" for d in lead_state.QUALIFY_DECISIONS)
+        + f"   no decision {len(states) - len(results)}",
+        "qualify reason codes: " + _counted(codes, (*lead_state.QUALIFY_REASONS, qualify_stage.QUALIFY_READ_FAILED)),
+        "qualify first undecided test: " + _counted(collections.Counter(
+            q["unsure_test"] for q in results if q["unsure_test"]), lead_state.QUALIFY_TESTS),
+        f"qualify sites: own {sites['own']}   none {sites['none']}   not permitted {sites['not_permitted']}   text cut "
+        f"{sum(q['chars_cut'] > 0 for q in results)}   shows a different address "
+        f"{sum(q['address_differs'] is True for q in results)}   pages not this shop's "
+        f"{sum(r['matches_lead'] is False for q in results for r in q['reads'])}",
+        "qualify claims dropped: " + _counted(dropped),
+        "qualify model errors: " + _counted(collections.Counter(q["model_error"] for q in results if q["model_error"])),
+    ]
+
+
+def spend_line(meter, cap):
+    return f"qualify spend: ${meter.spent:.4f} of cap ${cap:.2f}   calls {meter.calls}   not settled {meter.unsettled}"
+
+
 def build_parser():
     p = argparse.ArgumentParser(description="Phase 2 lead graph run from the e2e database (counts only).")
     p.add_argument("--area", required=True)
@@ -138,7 +188,10 @@ def build_parser():
     p.add_argument("--graph-run-id", dest="graph_run_id", default=None)
     p.add_argument("--owner", choices=("stub", "live"), default="stub")
     p.add_argument(COST_FLAG, dest="accept_cost", action="store_true",
-                   help="required with --owner live: the real owner stage spends money on every lead")
+                   help="required with --owner live and with --qualify live: each spends money on every lead it runs")
+    p.add_argument("--qualify", choices=("stub", "live"), default="stub")
+    p.add_argument("--spend-cap", dest="spend_cap", type=float, default=qualify_stage.MAX_SPEND_CAP_USD,
+                   help="USD for the model calls of --qualify live (default and maximum 4.00); not for --owner live")
     p.add_argument("--resume", action="store_true",
                    help="continue an interrupted run from its checkpoint (one resume per graph run id)")
     p.add_argument("--resume-reason", dest="resume_reason", default=None,
@@ -151,13 +204,27 @@ def stop(msg):
     return EXIT_STOP
 
 
-def main(argv=None, data_dir=None, owner_runner=None):
-    """CLI entry. data_dir and owner_runner are test hooks (the CLI has neither): data_dir replaces the area's data
-    folder, owner_runner replaces the stub runner (it is never used with --owner live)."""
+def _not_traced():
+    """Page text goes to the model only: no tracing of a live run, whatever the environment or the key file says."""
+    from langsmith import tracing_context
+    return tracing_context(enabled=False)
+
+
+def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_options=None):
+    """CLI entry. The other arguments are test hooks (the CLI has none of them): data_dir replaces the area's data
+    folder, owner_runner replaces the stub runner (it is never used with --owner live), make_client builds the model
+    client of --qualify live, qualify_options are extra arguments of its runner (transport, resolve, today)."""
     args = build_parser().parse_args(argv)
     if args.owner == "live" and not args.accept_cost:
         return stop(f"--owner live needs {COST_FLAG} (the real owner stage spends money on every lead). "
                     "Nothing was done.")
+    live = args.qualify == "live"
+    if live and not args.accept_cost:
+        return stop(f"--qualify live needs {COST_FLAG} (one paid model call for each lead with a website). "
+                    "Nothing was done.")
+    if not qualify_stage.RESERVE_USD <= args.spend_cap <= qualify_stage.MAX_SPEND_CAP_USD:      # NaN fails this too
+        return stop(f"--spend-cap must be between {qualify_stage.RESERVE_USD:.2f} (one call) and "
+                    f"{qualify_stage.MAX_SPEND_CAP_USD:.2f}. Nothing was done.")
     if args.resume_reason is not None and not args.resume:
         return stop("--resume-reason goes with --resume only. Nothing was done.")
     if args.resume:
@@ -178,7 +245,13 @@ def main(argv=None, data_dir=None, owner_runner=None):
     path = source_job.db_path(folder)
     if not os.path.isfile(path):
         return stop("no e2e database for this area; run the sourcing job load first. Nothing was written.")
-    cp = checkpoint_path(folder, graph_run_id)
+    cp, ledger = checkpoint_path(folder, graph_run_id), spend_ledger_path(folder, graph_run_id)
+    client = None
+    if live:                                     # before open_db: opening an older file writes to it
+        try:
+            client = qualify_stage.live_client(make_client)
+        except Exception:
+            return stop("the model client could not be built. Leads run 0, model calls 0. Nothing was written.")
 
     conn = e2e_db.open_db(path)
     try:
@@ -190,6 +263,11 @@ def main(argv=None, data_dir=None, owner_runner=None):
             if os.path.exists(resume_log_path(folder, graph_run_id)):
                 return stop("--resume: this graph run id was already resumed once (protocol section 10 allows one "
                             "resume). Nothing was written.")
+            if os.path.exists(ledger) != live:
+                return stop("--resume: --qualify must be the interrupted run's (its spend ledger is "
+                            + ("missing" if live else "there") + "). Nothing was written.")
+        elif os.path.exists(ledger):
+            return stop("a spend ledger for this graph run id already exists; use a new id. Nothing was written.")
         elif os.path.exists(cp):
             return stop("the checkpoint file for this graph run id already exists; use a new id. Nothing was written.")
 
@@ -230,6 +308,16 @@ def main(argv=None, data_dir=None, owner_runner=None):
             runner = owner_node.LiveRunner()
         else:
             runner = owner_runner if owner_runner is not None else owner_node.StubRunner()
+        meter, q_runner = None, qualify_stage.StubQualifyRunner()
+        if live:
+            try:
+                meter = qualify_stage.SpendMeter(ledger, args.spend_cap)
+            except ValueError:
+                return stop("the spend ledger of this graph run id could not be read. Nothing was written.")
+            if not meter.has_room() and args.spend_cap < qualify_stage.MAX_SPEND_CAP_USD:
+                return stop(f"{spend_line(meter, args.spend_cap)}: no room for another call. Give a higher --spend-cap "
+                            f"(never above {qualify_stage.MAX_SPEND_CAP_USD:.2f}). Nothing was written.")
+            q_runner = qualify_stage.LiveQualifyRunner(meter, client, **(qualify_options or {}))
         code_commit = source_job.git_commit()
         states = [e2e_db.lead_to_state(conn, k, graph_run_id, code_commit) for k in keys]
         try:
@@ -239,9 +327,24 @@ def main(argv=None, data_dir=None, owner_runner=None):
                                 f"{e2e_db.frame_sha256(keys)} code_commit {code_commit} reason: {args.resume_reason}\n")
             else:
                 write_exclusive(mp, manifest)
+                if live:
+                    write_exclusive(ledger, "")
         except FileExistsError:
             return stop("the resume log or key manifest for this graph run id appeared meanwhile. Nothing was run.")
-        res = asyncio.run(lead_graph.run_leads(states, cp, resume=args.resume, owner_runner=runner))
+        try:
+            with _not_traced() if live else contextlib.nullcontext():
+                res = asyncio.run(lead_graph.run_leads(states, cp, resume=args.resume, owner_runner=runner,
+                                                       qualify_runner=q_runner))
+        except qualify_stage.RunStop as e:
+            n = asyncio.run(lead_graph.checkpoint_counts(keys, cp))
+            print(f"leads {len(keys)}   finished {n['finished']}   unfinished {n['unfinished']}   not started "
+                  f"{n['not_started']}")
+            print(spend_line(meter, args.spend_cap))
+            return stop(("the spend cap was reached" if isinstance(e, qualify_stage.SpendCapReached) else
+                         "the model API refused the account (sign-in or billing)")
+                        + ". 0 graph_results rows were written; "
+                        + ("this was the one resume, no resume is left." if args.resume else
+                           "one --resume may continue this run."))
         finals = [res["states"][k] for k in keys]
         try:
             with e2e_db.transaction(conn):          # all rows of the run or none
@@ -249,7 +352,8 @@ def main(argv=None, data_dir=None, owner_runner=None):
                     e2e_db.write_graph_result(conn, graph_run_id, s, own_transaction=False)
         except Exception as e:
             return stop(f"writing graph_results failed ({type(e).__name__}); rolled back, 0 rows stored for this "
-                        "graph run id. Rerun with a new graph run id.")
+                        "graph run id. " + ("One --resume writes them from the checkpoint with no new model call."
+                                            if live and not args.resume else "Rerun with a new graph run id."))
         written = graph_run_rows(conn, graph_run_id)
     finally:
         conn.close()
@@ -263,6 +367,8 @@ def main(argv=None, data_dir=None, owner_runner=None):
     print("skips by primary reason: " + ("   ".join(f"{r} {n}" for r, n in sm["skips_by_primary"].items()) or "none"))
     print("flags by reason (B12: flags never skip; a lead counts under each of its flags): "
           + ("   ".join(f"{r} {n}" for r, n in sm["flags_by_reason"].items()) or "none"))
+    if live:
+        print("\n".join([*qualify_lines(finals), spend_line(meter, args.spend_cap)]))
     print("status: " + "   ".join(f"{k} {n}" for k, n in sm["status"].items()))
     print(f"graph_results rows written {written}")
     return EXIT_OK

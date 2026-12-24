@@ -41,6 +41,7 @@ os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 if not CHILD:
     os.environ.pop("E2E_OWNER_MODE", None)
+    os.environ.pop("E2E_QUALIFY_MODE", None)
 
 
 # ---- network guard -----------------------------------------------------------------------------------------
@@ -329,24 +330,26 @@ check("schema: an unknown source field or field source is refused",
 # ---- 2. graph shape ----------------------------------------------------------------------------------------
 g = lead_graph.build_lead_graph()
 edges = g.builder.edges
-check("shape: START -> intake, qualify -> owner -> contact -> score_route -> crm_sync -> END (fixed edges)",
-      edges == {("__start__", "intake"), ("qualify", "owner"), ("owner", "contact"),
+check("shape: START -> intake, owner -> contact -> score_route -> crm_sync -> END (fixed edges)",
+      edges == {("__start__", "intake"), ("owner", "contact"),
                 ("contact", "score_route"), ("score_route", "crm_sync"), ("crm_sync", "__end__")})
 branches = {k: dict(v) for k, v in g.builder.branches.items() if v}
-check("shape: one conditional edge, from intake: keep -> qualify, skip -> score_route",
-      set(branches) == {"intake"} and len(branches["intake"]) == 1
-      and next(iter(branches["intake"].values())).ends == {"keep": "qualify", "skip": "score_route"})
+check("shape: two conditional edges: intake keep -> qualify, skip -> score_route; qualify go -> owner, stop -> score_route",
+      set(branches) == {"intake", "qualify"} and len(branches["intake"]) == len(branches["qualify"]) == 1
+      and next(iter(branches["intake"].values())).ends == {"keep": "qualify", "skip": "score_route"}
+      and next(iter(branches["qualify"].values())).ends == {"go": "owner", "stop": "score_route"})
 check("shape: the six stages plus the error handler, nothing else",
       set(g.builder.nodes) == set(ls.STAGES) | {"__default_error_handler__"})
 check("shape: every node and the error handler is async",
       all(inspect.iscoroutinefunction(f) for f in (lead_graph.intake_node, lead_graph.qualify_node,
                                                    lead_graph.contact_node, lead_graph.score_route_node,
                                                    lead_graph.crm_sync_node, lead_graph.on_node_error,
-                                                   lead_graph.make_owner_node(owner_node.StubRunner()))))
+                                                   lead_graph.make_owner_node(owner_node.StubRunner()),
+                                                   lead_graph.make_qualify_node(lambda state: None))))
 check("shape: building twice works (a fresh builder each call)", lead_graph.build_lead_graph() is not g)
 specs = g.builder.nodes
-check("shape: owner timeout 900 s, other nodes 30 s, no retry policy",
-      specs["owner"].timeout.run_timeout == 900 and all(specs[s].timeout.run_timeout == 30 for s in ls.STAGES if s != "owner")
+check("shape: owner timeout 900 s, qualify 180 s, other nodes 30 s, no retry policy",
+      {s: specs[s].timeout.run_timeout for s in ls.STAGES} == {**dict.fromkeys(ls.STAGES, 30), "owner": 900, "qualify": 180}
       and all(specs[s].retry_policy is None for s in specs))
 
 
@@ -728,8 +731,8 @@ check("console: in this process too, no console handler on the graph logger afte
 cfg = json.load(open(os.path.join(ROOT, "langgraph.json"), encoding="utf-8"))
 check("langgraph.json: graphs entry and dependencies", cfg.get("graphs") == {"lead_graph": "./src/lead_graph.py:studio_graph"}
       and cfg.get("dependencies") == ["."])
-check("langgraph.json: env holds exactly LANGSMITH_TRACING=false and E2E_OWNER_MODE=stub (no key, no path)",
-      cfg.get("env") == {"LANGSMITH_TRACING": "false", "E2E_OWNER_MODE": "stub"})
+check("langgraph.json: env holds exactly LANGSMITH_TRACING=false, E2E_OWNER_MODE=stub and E2E_QUALIFY_MODE=stub (no key, no path)",
+      cfg.get("env") == {"LANGSMITH_TRACING": "false", "E2E_OWNER_MODE": "stub", "E2E_QUALIFY_MODE": "stub"})
 check("langgraph.json: no other top-level keys", set(cfg) == {"dependencies", "graphs", "env"})
 file_part, attr = cfg["graphs"]["lead_graph"].split(":")
 spec = importlib.util.spec_from_file_location("lead_graph_studio_check", os.path.join(ROOT, file_part))

@@ -631,7 +631,7 @@ def sc_provenance(M):
     R.append(("counts: hits = matched + ambiguous + none + no_own_website + already_known + rejected_repeat",
               counts["hits"] == sum(counts[k] for k in ("matched", "ambiguous", "none", "no_own_website",
                                                          "already_known", "rejected_repeat"))))
-    R.append(("schema: version unchanged (1)", M.db.schema_version(conn) == 1))
+    R.append(("schema: version unchanged (2)", M.db.schema_version(conn) == 2))
     R.append(("Google rule: no planted Google value anywhere in the database", google_hits_in_db(conn) == 0))
     R.append(("Place ID: only in leads.place_id or option_c_links (and the gpl: lead key)", place_id_outside(conn) == 0))
     return R

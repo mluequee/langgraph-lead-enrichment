@@ -40,7 +40,7 @@ import lead_state
 import source_match
 from source_overture import canonical_json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
@@ -144,7 +144,8 @@ _SCHEMA_V1 = [
 ]
 
 # version -> statements that take the schema from version-1 to version. Append only; never edit a shipped entry.
-MIGRATIONS = {1: _SCHEMA_V1}
+MIGRATIONS = {1: _SCHEMA_V1,
+              2: ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"]}       # phase 3: the qualify result
 
 
 class SchemaVersionError(RuntimeError):
@@ -477,17 +478,19 @@ def state_to_rows(state):
 
 
 def write_graph_result(conn, graph_run_id, state, finished_at=None, own_transaction=True):
-    """Store a lead's final graph state under (graph_run_id, lead_key). A repeat of the same pair is refused
+    """Store a lead's final graph state under (graph_run_id, lead_key). qualify_json is NULL for a lead with no qualify
+    result (the stub, an intake skip, a failed node). A repeat of the same pair is refused
     (sqlite3.IntegrityError). own_transaction=False writes inside the caller's transaction() (e2e_run writes a
     whole graph run in one transaction)."""
     with transaction(conn) if own_transaction else contextlib.nullcontext():
         conn.execute(
             "INSERT INTO graph_results(graph_run_id, lead_key, status, route, intake_json, reason_codes_json, "
-            "stage_status_json, code_commit, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "stage_status_json, code_commit, finished_at, qualify_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (graph_run_id, state["lead_key"], state.get("status"), state.get("route"),
              canonical_json(state.get("intake")), canonical_json(list(state.get("reason_codes") or [])),
              canonical_json(dict(state.get("stage_status") or {})), state.get("code_commit"),
-             finished_at or now_utc()))
+             finished_at or now_utc(),
+             None if state.get("qualify") is None else canonical_json(state["qualify"])))
 
 
 # ----------------------------------------------------------------------------------------------- frames
@@ -654,4 +657,41 @@ def evidence_check(conn, lead_keys=None, quiet=False):
     failures = sum(1 for r in rows if not field_evidence_ok(r))
     if not quiet:
         print(f"evidence check: fields checked {checked}   failures {failures}")
+    return failures
+
+
+def _qualify_failures(qualify_json, stage_status_json):
+    """Appendix C12 for one lead: how many things in its stored qualify result cannot be shown."""
+    if qualify_json is None:                             # only a stage that ran has something to show
+        return 1 if json.loads(stage_status_json or "{}").get("qualify") == "ok" else 0
+    q = json.loads(qualify_json)
+    evidence, tests = q.get("evidence") or [], q.get("tests") or {}
+    failures = sum(1 for e in evidence if not e.get("quote") or not field_evidence_ok(
+        {"value": e["quote"], "source_url": e.get("url"), "retrieved_at": e.get("retrieved_at"),
+         "source_text": e.get("source_text")}))
+    if set(tests) != set(lead_state.QUALIFY_TESTS):      # without them a missing quote would not show
+        failures += 1
+    shown = {e.get("test") for e in evidence}
+    failures += sum(1 for name, t in tests.items() if t.get("result") in ("pass", "fail") and name not in shown)
+    if (tests.get("independent") or {}).get("result") == "pass" \
+            and not any(r.get("outcome") == "read" for r in q.get("reads") or []):
+        failures += 1                                    # C5: a pass by absence lists the pages read
+    return failures
+
+
+def qualify_evidence_check(conn, graph_run_id, lead_keys=None, quiet=False):
+    """The field evidence check over every qualify evidence entry of a graph run (all its leads, or lead_keys). Also a
+    failure: a passed or failed test with no entry, a passed test 3 with no page listed as read, a result without its
+    four tests, and a stage that ran with nothing stored. Returns the failure count; prints one counts-only line unless
+    quiet."""
+    rows = conn.execute("SELECT lead_key, stage_status_json, qualify_json FROM graph_results WHERE graph_run_id = ?",
+                        (graph_run_id,)).fetchall()
+    if lead_keys is not None:
+        wanted = set(lead_keys)
+        rows = [r for r in rows if r["lead_key"] in wanted]
+    failures = sum(_qualify_failures(r["qualify_json"], r["stage_status_json"]) for r in rows)
+    if not quiet:
+        stored = [json.loads(r["qualify_json"]) for r in rows if r["qualify_json"] is not None]
+        print(f"qualify evidence check: leads {len(rows)}   with a result {len(stored)}   entries checked "
+              f"{sum(len(q.get('evidence') or []) for q in stored)}   failures {failures}")
     return failures
