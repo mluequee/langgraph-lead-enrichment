@@ -541,6 +541,63 @@ Sources: one stored website is read per lead. If that one is a booking platform,
 Model: a chain with dozens of locations, or a very large team, can pass the output limit and end unsure.
 Run: a lost network connection marks the remaining leads unsure and does not stop the run. A billing refusal with new wording, or one that arrives after the lead's time is up, leaves that lead unsure. A stop at the full $4 cap has no useful resume.
 
+## Amendment 2026-12-24 (second): C19 to C24 (after the phase 3 Charlotte dev result)
+
+Disclosure. This amendment was written after the phase 3 result was seen (`eval/E2E_DEV_RESULT_PHASE3.md`, tag `e2e-phase3-recorded`: Q-G1 and Q-G2 FAIL). Every change is post-hoc and is reported as such. No label, gate number, source query, intake rule or fit definition changes. "Qualified" still needs all four Appendix A2 tests, with dated proof for test 4. C20 corrects rules that are narrower than Appendix A2. C19 changes where one group of unsure leads goes, not what counts as proof. On the stored claims of the phase 3 run, C19 gives 0 qualified leads and 1 open_not_proven lead, so it raises neither Q-G1 nor Q-G2.
+
+### C19. Operating field and the open_not_proven label (amends C8 and C10; adds to C6 and C9, and to sections 6 and 7)
+
+(a) Field. Each lead that reaches qualify carries one operating value, the first that applies:
+
+1. `closed`: C6 fails, including moved away.
+2. `unclear`: C6 leaves a closing or moving statement undecided.
+3. `confirmed_open`: C6 passes, on a post dated within the 365 days before the read.
+4. `not_checked`: no page that passes C2 was read, a required read failed, or the model call failed.
+5. `unclear`: a CLOSED or MOVED claim was dropped for wording or person.
+6. `no_closing_signs`: none of the above.
+
+(b) Decision. A failed test gives not_qualified, as in C8. If tests 1 to 3 pass:
+
+- `confirmed_open`, with no failed required read and no failed model call: qualified.
+- `no_closing_signs`: open_not_proven.
+- anything else: unsure, with operating as the undecided test.
+
+If test 1, 2 or 3 is undecided and none fails, the lead is unsure, whatever its operating value.
+
+(c) Meaning. Under Appendix A2 an open_not_proven lead is unsure on test 4. It is never called qualified or open in any output, count, export or CRM field. It carries the reason code OPEN_NOT_PROVEN.
+
+(d) Routing. It goes through owner and contact and on to its route as a qualified lead does, with the label attached. It does not go to needs_review for this reason alone. Appendix E sets its route, and Appendix F its CRM label.
+
+(e) Scoring. For precision and recall of "qualified" it counts as not qualified, as needs_review does. It has its own line: how many leads, and how many of them L2 calls qualified, not qualified and unsure. The not-qualified ones are also split by reason code, so that closed shops that were kept are visible.
+
+(f) Compound number (section 7). The headline counts a success only when the system called the lead qualified, in addition to the section 7 conditions. A second line, "including open_not_proven", applies section 7 without that extra condition. N stays 45 in both.
+
+### C20. Test 2 and house numbers (amends C4, B4 and B5)
+
+(a) A quote also passes test 2 when it names a street and its cross streets with no house number ("between A and B", "at", "corner of", "&"), presented as where customers are served. The main street needs a street suffix. "Near" does not count. Such a place counts as a shown address for C4(c). It is never a location for C2, C5 or C6. Reason: Appendix A2 test 2 asks for the shop's own space and does not ask for a house number.
+
+(b) A house number may end in a hyphen and one letter: "650-A" is read as 650, as "650A" already is under B5. No stored Charlotte match key changes (0 of 440 leads, checked 2026-12-24).
+
+### C21. Dropped claims (amends C7 and C12)
+
+Each dropped claim is stored with its type, status, person, page id, quote and drop reason, in git-ignored databases only. Dropped claims are never evidence. They are never printed, exported or shown in the review queue.
+
+### C22. Review queue (amends C10)
+
+Each needs_review lead gets a queue row: tests proven (quote, URL, date), tests missing (with a fixed code), one link to check, and the reviewer's decision, reason, evidence type and date. An open_not_proven lead gets no row unless something else sends it to needs_review. No Google text is stored. A reviewer decision is stored apart from the system's answer. It never changes a label, a system call or a score. No Nashville decision is entered before the Nashville result is recorded.
+
+### C23. Start of phase 4 (amends C14)
+
+The phase 3 result and its tag stand as recorded: Q-G1 and Q-G2 FAIL. They are not rescored. C14 stopped phase 3; this clause lets phase 4 start with both failures on record. Reason: contact is measured on the Charlotte 55 and their email labels, not on qualify's calls, and unsure leads pass through owner and contact (C10).
+
+Conditions: C19 to C22 are built and every offline test passes; C24 is settled before any live owner run; Appendix D is committed before the first contact scoring run. Any later result that depends on qualify states both failures.
+
+One informational Charlotte run is allowed, with Marvin's separate approval and a spend cap of $1. It reports open_not_proven on its own line and gives no gate verdict.
+
+### C24. Brave text
+
+No Brave title or description is stored until Brave's terms are settled in writing. Owner evidence keeps the URL and the retrieval date. How the section 6 field evidence check treats an owner name with no stored source text is fixed by dated amendment before the `e2e-sealed-run` tag.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
