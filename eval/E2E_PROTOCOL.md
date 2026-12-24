@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run.
 
 ---
 
@@ -484,9 +484,66 @@ Wilson 95% intervals are reported. No qualified calls at all is a fail of Q-G1. 
 
 C14. One run. Before the dev run, the number of the 45 with a readable website of their own is counted (counts only, no model call) and recorded in the result file; it changes no gate and no rule. The dev run is made once, with a spend cap of $4, and recorded as measured. The section 10 rule of one resume applies. A failed gate stops the phase. No rule or number here changes to pass a gate.
 
+## Amendment 2026-12-24: C15 to C18 (rulings and limits for Appendix C)
+
+Disclosure. This amendment was written before any qualify code was run on a Charlotte lead, before the C14 count of readable websites, and before any paid model call. Every ruling comes from building against invented fixtures. The Charlotte label counts were already known, as Appendix C states. No gate, label, source or intake rule is changed. The rules are in `src/qualify_rules.py`, where rulings 1 to 20 carry the same numbers.
+
+### C15. Readings of points Appendix C leaves open
+
+1. C2: the business name is looked for in the title, site name, structured-data names and headings, never in the whole page text.
+2. C2: the phone match may use the numbers in telephone links. They are never a quote and never evidence.
+3. C5: a linked page recorded as "not permitted" does not block the pass by absence.
+4. C1, C5: a page cut to nothing by the 30,000 character limit counts as not read. It is not a failed read.
+5. C6: a quote with several dates counts only when every date gives the same result.
+6. C4(a): the renting words are rent, rents, renting, rental, lease, leases and leasing.
+7. C7: what a quote is about (current, future, closed, temporary or another location, and any person named) comes from the model. The word rules still apply to the quote.
+
+Not numbered: a page that redirects to a listed platform is "not permitted". A redirect to any other root domain is a failed read (C1, C9).
+
+### C16. Corrections found on invented fixtures
+
+Each one fixes an answer that contradicted Appendix A2 or C.
+
+8. C3 to C6: a phrase right after a negation does not count, for a pass or a fail.
+9. Word forms added: womens, styles, coloring, rented, rentals, leased, "home based", and "since", "now", "recently" or "officially" before "moved".
+10. C3(a): the women's word and the styling word must stand in one sentence and on one line.
+11. C3(a): a color word right after "beard" or "men's" does not count.
+12. C3(a), C5: a styling word, or "barbers", that is part of the business name does not count.
+13. C3: "barber" right after Mr, Mrs, Ms or Dr is a surname.
+14. C4(a): suite, studio or room followed by a number is a unit number. A renting word right beside booth or chair does not count.
+15. C4(b), C5(d): "our home" followed by town, city or of is not a home business. "Photo booth" is not a barber's booth.
+16. C6: "no longer open" followed by a weekday or by on, late, until, before or after is about hours, not closing. "We moved" about the booking, website or phone does not count. A moving statement about one person is dropped.
+17. C5(b): a count that ranks other shops ("best of", "top", "out of", "among") leaves test 3 undecided.
+18. C2: a name made only of generic words counts only when it equals the lead's whole name.
+19. C5: a page that was read, fails C2 and shows 3 or more street addresses leaves test 3 undecided.
+20. C6: a closing or moving statement about another location that names the listed address fails test 4 when the listed address is clearly the one closed or left, is dropped when the shop moved to the listed address, and otherwise leaves test 4 undecided. C6 as written has no undecided result for such a statement; this adds one.
+
+### C17. How the stage, the run and the scorer behave
+
+21. A lead whose intake step itself failed counts as needs_review (section 10).
+22. A lead called qualified after a failed model call is counted and printed, not gated. Q-G4 covers failed required reads only, as C13 says.
+
+Also recorded:
+- The model gets only the pages that pass C2. With no such page there is no call, and the lead's tests are undecided unless a required read failed.
+- One request per lead, no retry, thinking off, at most 4,096 output tokens. An unfinished or invalid answer is a failed call (C9).
+- The stage has 170 seconds for reading and the model call. A lead that runs out of time ends unsure or as a stage error. Both are needs_review.
+- $0.10 is held before each call. A call with unknown cost keeps the full amount against the $4 cap. The spend ledger is the record of total spend.
+- A sign-in or billing refusal by the model API stops the run as an infrastructure stop (section 10), like the spend cap.
+- Q-G4 counts leads with any truth label. Q-G1 fails when every "qualified" call falls on an unsure truth row.
+
+### C18. Known limits, recorded and not tuned around
+
+Test 1: a women's color or school statement about one of several shops is dropped. A person whose surname is Barber, with no title, is not detected. A name split over two lines reads as the name, so the lead can end unsure.
+Test 2: a town called "our home" with nothing after it fails. "Chairs for rent" in a quote that also says studio fails.
+Test 3: two or more barbers named in one quote give one quote, so the test can stay undecided. A page that fails C2 and only states a location count does not block a pass. A franchise statement about one of several shops is dropped.
+Test 4: "we are now closed" is not read as closed. A barber who relocated can fail an open shop when the model names no person. A closed listed shop can still qualify when the wording is not in C6, when the statement carries a person, when the quote leaves out the address, or when the closing sentence has no address. Some true closings, and an announced closing that has not happened yet, end undecided.
+Sources: one stored website is read per lead. If that one is a booking platform, a later website of the shop's own is not read.
+Model: a chain with dozens of locations, or a very large team, can pass the output limit and end unsure.
+Run: a lost network connection marks the remaining leads unsure and does not stop the run. A billing refusal with new wording, or one that arrives after the lead's time is up, leaves that lead unsure. A stop at the full $4 cap has no useful resume.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
-- **C. Qualify (phase 3):** see the amendment of 2026-12-22.
+- **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
 - **D. Contact (phase 4):** source order, free checks, verifier mapping, owner vs shop tagging, dev gate.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
