@@ -7,7 +7,8 @@ Every source field (name, address, phone, website, ...) is a `SourceField`: the 
 it was read and the text it was read from. A delivered value without that provenance cannot pass the protocol's
 field evidence check (section 6).
 
-`validate_qualify()` holds the Appendix A combinations. The qualify stage is src/qualify_stage.py.
+`validate_qualify()` holds the Appendix A combinations and the open_not_proven label (C19). The qualify stage is
+src/qualify_stage.py.
 """
 import operator
 from typing import Annotated, Literal, NotRequired, TypedDict, get_args
@@ -39,24 +40,30 @@ def source_field(value=None, source=None, source_url=None, retrieved_at=None, so
 
 # ---- qualify (Appendix A) ----------------------------------------------------------------------------------
 
-QualifyDecision = Literal["qualified", "not_qualified", "unsure"]
+# open_not_proven (C19): tests 1 to 3 pass, test 4 has no proof and no closing sign. Under Appendix A2 such a lead is unsure
+# on test 4; it is never called qualified or open.
+QualifyDecision = Literal["qualified", "not_qualified", "unsure", "open_not_proven"]
 QualifyReason = Literal["NOT_BARBERSHOP", "NO_STOREFRONT", "NOT_INDEPENDENT", "NOT_OPERATING",
-                        "DUPLICATE_ADDRESS", "UNSURE"]
+                        "DUPLICATE_ADDRESS", "UNSURE", "OPEN_NOT_PROVEN"]
 QualifyTest = Literal["barbershop", "storefront", "independent", "operating"]
+OperatingValue = Literal["closed", "unclear", "confirmed_open", "not_checked", "no_closing_signs"]      # C19(a)
 
 QUALIFY_DECISIONS = get_args(QualifyDecision)
 QUALIFY_REASONS = get_args(QualifyReason)
 QUALIFY_TESTS = get_args(QualifyTest)          # in Appendix A order: the first failed test is the reason code
-FAIL_CODES = tuple(r for r in QUALIFY_REASONS if r != "UNSURE")     # the five not_qualified codes
+OPERATING_VALUES = get_args(OperatingValue)
+FAIL_CODES = tuple(r for r in QUALIFY_REASONS if r not in ("UNSURE", "OPEN_NOT_PROVEN"))     # the five not_qualified codes
 
 
 class QualifyResult(TypedDict):
     decision: QualifyDecision | None
-    reason_code: QualifyReason | None  # qualified -> None; not_qualified -> one of the 5 fail codes; unsure -> "UNSURE"
+    reason_code: QualifyReason | None  # qualified -> None; not_qualified -> one of the 5 fail codes; unsure -> "UNSURE";
+    #                                    open_not_proven -> "OPEN_NOT_PROVEN"
     unsure_test: QualifyTest | None    # set only when reason_code == "UNSURE"
     evidence: list[dict]               # {url, retrieved_at, source_text, test, claim, quote}
     # Phase 3 (src/qualify_stage.py to_result): what the decision rests on. validate_qualify does not look at these.
     tests: NotRequired[dict[str, dict]]          # test -> {result: pass|fail|undecided, note}
+    operating: NotRequired[OperatingValue]       # C19(a)
     site: NotRequired[str]                       # own | none | not_permitted
     reads: NotRequired[list[dict]]               # one per page: page_id, kind, url, final_url, outcome, detail,
     #                                              retrieved_at, sha256, matches_lead (C2; None when it was not read)
@@ -74,6 +81,7 @@ def validate_qualify(result) -> None:
       qualified      reason None,               unsure_test None
       not_qualified  one of the five fail codes, unsure_test None
       unsure         reason "UNSURE",            unsure_test = the test that could not be decided
+      open_not_proven  reason "OPEN_NOT_PROVEN", unsure_test None (C19)
       None           (not decided yet) reason None, unsure_test None
 
     evidence must be a list of dicts."""
@@ -93,6 +101,8 @@ def validate_qualify(result) -> None:
         ok = r in FAIL_CODES and t is None
     elif d == "unsure":
         ok = r == "UNSURE" and t in QUALIFY_TESTS
+    elif d == "open_not_proven":
+        ok = r == "OPEN_NOT_PROVEN" and t is None
     else:
         raise ValueError(f"unknown qualify decision {d!r}")
     if not ok:

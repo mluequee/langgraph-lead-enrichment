@@ -280,6 +280,7 @@ check("schema: every source field carries value, source, source_url, retrieved_a
       all(set(lead[n]) == {"value", "source", "source_url", "retrieved_at", "source_text"} for n in ls.SOURCE_FIELDS))
 valid = [{"decision": "qualified", "reason_code": None, "unsure_test": None, "evidence": []},
          {"decision": None, "reason_code": None, "unsure_test": None, "evidence": []}]
+valid += [{"decision": "open_not_proven", "reason_code": "OPEN_NOT_PROVEN", "unsure_test": None, "evidence": []}]    # C19
 valid += [{"decision": "not_qualified", "reason_code": c, "unsure_test": None, "evidence": []} for c in ls.FAIL_CODES]
 valid += [{"decision": "unsure", "reason_code": "UNSURE", "unsure_test": t,
            "evidence": [{"url": "u", "retrieved_at": "d", "source_text": "t"}]} for t in ls.QUALIFY_TESTS]
@@ -302,6 +303,12 @@ invalid = [{"decision": "qualified", "reason_code": "NOT_OPERATING", "unsure_tes
            {"decision": "unsure", "reason_code": "UNSURE", "unsure_test": None, "evidence": []},
            {"decision": "unsure", "reason_code": "NO_STOREFRONT", "unsure_test": "storefront", "evidence": []},
            {"decision": "unsure", "reason_code": "UNSURE", "unsure_test": "location", "evidence": []},
+           {"decision": "open_not_proven", "reason_code": None, "unsure_test": None, "evidence": []},
+           {"decision": "open_not_proven", "reason_code": "UNSURE", "unsure_test": "operating", "evidence": []},
+           {"decision": "open_not_proven", "reason_code": "OPEN_NOT_PROVEN", "unsure_test": "operating", "evidence": []},
+           {"decision": "not_qualified", "reason_code": "OPEN_NOT_PROVEN", "unsure_test": None, "evidence": []},
+           {"decision": "unsure", "reason_code": "OPEN_NOT_PROVEN", "unsure_test": "operating", "evidence": []},
+           {"decision": "qualified", "reason_code": "OPEN_NOT_PROVEN", "unsure_test": None, "evidence": []},
            {"decision": "maybe", "reason_code": None, "unsure_test": None, "evidence": []},
            {"decision": "qualified", "reason_code": None, "unsure_test": None, "evidence": "url"},
            {"decision": "qualified", "reason_code": None, "unsure_test": None},
@@ -310,6 +317,11 @@ check(f"validate_qualify rejects all {len(invalid)} invalid combinations", not a
 check("schema: the five fail codes and four tests are exactly Appendix A's",
       set(ls.FAIL_CODES) == {"NOT_BARBERSHOP", "NO_STOREFRONT", "NOT_INDEPENDENT", "NOT_OPERATING", "DUPLICATE_ADDRESS"}
       and ls.QUALIFY_TESTS == ("barbershop", "storefront", "independent", "operating"))
+check("schema: the operating values are C19(a)'s five",
+      getattr(ls, "OPERATING_VALUES", None) == ("closed", "unclear", "confirmed_open", "not_checked", "no_closing_signs"))
+check("schema: OPEN_NOT_PROVEN is no forced-review reason, UNSURE is",
+      "OPEN_NOT_PROVEN" in ls.QUALIFY_REASONS and not lead_graph.needs_review({"reason_codes": ["OPEN_NOT_PROVEN"]})
+      and lead_graph.needs_review({"reason_codes": ["UNSURE"]}))
 
 
 def raises(fn, exc=ValueError):

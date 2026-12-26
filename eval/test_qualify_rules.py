@@ -8,7 +8,7 @@ hand. Fixtures are invented: coined words (git grep -c: 0 tracked files), 555 ph
 letters and counts only.
 
 A case result reads "<tests> <outcome>": one letter per test in A2 order (P pass, F fail, U undecided), then
-"qualified", the reason code, or "unsure:<test>".
+"qualified", the reason code, or "unsure:<test>". OPERATING holds the C19 cases: the operating value beside the result.
 
 ADVERSARIAL holds the cases of review stop 2, where Appendix C as written gave an answer that looked wrong. The check is
 that the module follows the written rule and rulings 8 to 19; "looks" is what a reader would expect. The rows that still
@@ -133,13 +133,14 @@ FAR = {"address": "77 Skormavel St", "postal_code": "28277"}      # a listed add
 F1, F2, F3, F4 = ("FPPP NOT_BARBERSHOP", "PFPP NO_STOREFRONT", "PPFP NOT_INDEPENDENT", "PPPF NOT_OPERATING")
 U1, U2, U3, U4 = ("UPPP unsure:barbershop", "PUPP unsure:storefront", "PPUP unsure:independent",
                   "PPPU unsure:operating")
+ONP = "PPPU OPEN_NOT_PROVEN"                                       # C19(b): no post, and no closing or moving sign
 
 CASES = [   # (name, build arguments, expected)
     ("baseline: all four tests pass", {}, ALL_PASS),
     # ---- the three from the revision
     ("revision 1: strip-mall shop at 'Suite 104'", {}, ALL_PASS),
     ("revision 2a: different address, no notice, recent post", {"lead": FAR}, ALL_PASS),
-    ("revision 2b: different address, no notice, no post", {"lead": FAR, "without": ["DATED_POST"]}, U4),
+    ("revision 2b: different address, no notice, no post", {"lead": FAR, "without": ["DATED_POST"]}, ONP),
     ("revision 3: site says it moved, recent post", moved(f"We have moved to {SECOND}"), F4),
     # ---- test 1 (C3)
     ("t1: salon", said("SALON_SERVICES", "The friendliest hair salon in town"), F1),
@@ -268,22 +269,22 @@ CASES = [   # (name, build arguments, expected)
     ("t4: post 365 days old", {"add": ["December 22, 2025: hello"], "without": ["DATED_POST"],
                                "claims": [("DATED_POST", "December 22, 2025: hello")]}, ALL_PASS),
     ("t4: post 366 days old", {"add": ["December 21, 2025: hello"], "without": ["DATED_POST"],
-                               "claims": [("DATED_POST", "December 21, 2025: hello")]}, U4),
+                               "claims": [("DATED_POST", "December 21, 2025: hello")]}, ONP),
     ("t4: future date", {"add": ["January 3, 2027: hello"], "without": ["DATED_POST"],
-                         "claims": [("DATED_POST", "January 3, 2027: hello")]}, U4),
+                         "claims": [("DATED_POST", "January 3, 2027: hello")]}, ONP),
     ("t4: date with no year", {"add": ["December 3: hello"], "without": ["DATED_POST"],
-                               "claims": [("DATED_POST", "December 3: hello")]}, U4),
+                               "claims": [("DATED_POST", "December 3: hello")]}, ONP),
     ("t4: month with no day, in range", {"add": ["January 2026: hello"], "without": ["DATED_POST"],
                                          "claims": [("DATED_POST", "January 2026: hello")]}, ALL_PASS),
     ("t4: month with no day counts as the first", {"add": ["December 2025: hello"], "without": ["DATED_POST"],
-                                                   "claims": [("DATED_POST", "December 2025: hello")]}, U4),
+                                                   "claims": [("DATED_POST", "December 2025: hello")]}, ONP),
     ("t4: copyright year", {"add": ["Copyright 2026 all rights reserved"], "without": ["DATED_POST"],
-                            "claims": [("DATED_POST", "Copyright 2026")]}, U4),
-    ("t4: customer review, not claimed as a post", {"add": ["Great cut! June 4, 2026"], "without": ["DATED_POST"]}, U4),
+                            "claims": [("DATED_POST", "Copyright 2026")]}, ONP),
+    ("t4: customer review, not claimed as a post", {"add": ["Great cut! June 4, 2026"], "without": ["DATED_POST"]}, ONP),
     ("t4: two dates, both in range", {"add": ["May 2, 2026, updated June 4, 2026"], "without": ["DATED_POST"],
                                       "claims": [("DATED_POST", "May 2, 2026, updated June 4, 2026")]}, ALL_PASS),
     ("t4: two dates, one too old", {"add": ["May 2, 2024, updated June 4, 2026"], "without": ["DATED_POST"],
-                                    "claims": [("DATED_POST", "May 2, 2024, updated June 4, 2026")]}, U4),
+                                    "claims": [("DATED_POST", "May 2, 2024, updated June 4, 2026")]}, ONP),
     ("t4: permanently closed", said("CLOSED", "We are permanently closed", status="closed"), F4),
     ("t4: closed our doors", said("CLOSED", "In May we closed our doors"), F4),
     ("t4: temporary closure", said("CLOSED", "Closed for repairs until Friday", status="temporary"), ALL_PASS),
@@ -594,6 +595,81 @@ RULING_20 = [   # (name, type, line, (result, dropped)), every claim with status
     ("we moved our booking", "MOVED", f"At {L} we moved our booking online.", (ALL_PASS, {"wording": 1})),
 ]
 
+SHUT, NOW_SHUT = "We are permanently closed", "We are now closed"      # C6 holds the first wording, not the second
+HELD = ([f"At {O}, not {L}, is permanently closed"],                   # ruling 20: test 4 is left undecided
+        [("CLOSED", f"{L}, is permanently closed", {"status": "other_location"})])
+
+
+def no_post(type_=None, quote=None, without=(), add=(), **k):
+    """An OPERATING case with no dated post, and one more claim when a type is given. Options of the claim go in opt."""
+    opt = k.pop("opt", {})
+    extra = {"add": [quote, *add], "claims": [(type_, quote, opt)]} if type_ else {"add": add}
+    return {**extra, "without": ["DATED_POST", *without], **k}
+
+
+FAILED_PAGE = {"linked": {"/prices": (500, "")}}
+OPERATING = [   # (name, build arguments, operating value, result): C19(a) in its order, then C19(b)
+    # ---- 1 closed: C6 fails
+    ("1 closed", no_post("CLOSED", SHUT), "closed", F4),
+    ("1 moved away", no_post("MOVED", f"We moved to {SECOND}"), "closed", F4),
+    ("1 closed wins over a dated post (3)", said("CLOSED", SHUT), "closed", F4),
+    ("1 closed wins over a failed read (4)", {**no_post("CLOSED", SHUT), **FAILED_PAGE}, "closed", "PPUF NOT_OPERATING"),
+    ("1 closed wins over an undecided closing (2)",
+     {"add": [*HELD[0], SHUT], "claims": [*HELD[1], ("CLOSED", SHUT)]}, "closed", F4),
+    # ---- 2 unclear: C6 leaves a closing or moving statement undecided
+    ("2 an undecided closing", {"add": HELD[0], "claims": HELD[1], "without": ["DATED_POST"]}, "unclear", U4),
+    ("2 an undecided closing wins over a dated post (3)", {"add": HELD[0], "claims": HELD[1]}, "unclear", U4),
+    ("2 an undecided closing wins over a failed read (4)",
+     {"add": HELD[0], "claims": HELD[1], **FAILED_PAGE}, "unclear", "PPUU unsure:independent"),
+    # ---- 3 confirmed_open: C6 passes
+    ("3 a dated post", {}, "confirmed_open", ALL_PASS),
+    ("3 a dated post wins over a closing dropped for wording (5)", said("CLOSED", NOW_SHUT), "confirmed_open", ALL_PASS),
+    ("3 a dated post beside a failed read (4): never qualified; the page not read leaves test 3 undecided first",
+     FAILED_PAGE, "confirmed_open", U3),
+    ("3 a dated post beside a failed model call (4): never qualified, operating is the undecided test",
+     {"model_failed": True}, "confirmed_open", "PPPP unsure:operating"),
+    ("3 a dated post does not settle an earlier test", {"without": ["OWN_SPACE"]}, "confirmed_open", U2),
+    # ---- 4 not_checked: no page that passes C2 was read, a required read failed, or the model call failed
+    ("4 no website", {"website": None, "base": False}, "not_checked", "UUUU unsure:barbershop"),
+    ("4 a platform website", {"website": "https://vombrique.booksy.com/", "base": False}, "not_checked",
+     "UUUU unsure:barbershop"),
+    ("4 another business's site", {"home_page": html(HOME, title="Ulverdane", footer="Call (704) 555-0199")},
+     "not_checked", "UUUU unsure:barbershop"),
+    ("4 the home page failed", {"home_page": (500, ""), "base": False}, "not_checked", "UUUU unsure:barbershop"),
+    ("4 a linked page failed", {**no_post(), **FAILED_PAGE}, "not_checked", "PPUU unsure:independent"),
+    ("4 no model answer", {"no_claims": True}, "not_checked", "UUUU unsure:barbershop"),
+    ("4 the model call failed: never the label", no_post(model_failed=True), "not_checked", U4),
+    ("4 a failed read wins over a closing dropped for wording (5)", {**no_post("CLOSED", NOW_SHUT), **FAILED_PAGE},
+     "not_checked", "PPUU unsure:independent"),
+    # ---- 5 unclear: a CLOSED or MOVED claim was dropped for wording or person
+    ("5 'we are now closed'", no_post("CLOSED", NOW_SHUT), "unclear", U4),
+    ("5 'we are now closed', status closed", no_post("CLOSED", NOW_SHUT, opt={"status": "closed"}), "unclear", U4),
+    ("5 a move with other words", no_post("MOVED", "Come see our new home"), "unclear", U4),
+    ("5 a move with a person", no_post("MOVED", "We moved", opt={"person": "Pellagrix"}), "unclear", U4),
+    ("5 a closing of the listed address with a person",
+     no_post("CLOSED", f"Pellagrix: our shop at {L} is permanently closed",
+             opt={"status": "other_location", "person": "Pellagrix"}), "unclear", U4),
+    # ---- 6 no_closing_signs, and with tests 1 to 3 passed the label
+    ("6 no post, no statement", no_post(), "no_closing_signs", ONP),
+    ("6 a linked page that does not exist is no failed read", no_post(linked={"/prices": (404, "")}),
+     "no_closing_signs", ONP),
+    ("6 a post with no year", no_post("DATED_POST", "December 3: hello"), "no_closing_signs", ONP),
+    ("6 a closing that is not on the page", {**no_post(), "claims": [("CLOSED", NOW_SHUT)]}, "no_closing_signs", ONP),
+    ("6 a closing under a negation", no_post("CLOSED", "We are not permanently closed"), "no_closing_signs", ONP),
+    ("6 a closing for a time", no_post("CLOSED", "Closed for repairs", opt={"status": "temporary"}),
+     "no_closing_signs", ONP),
+    ("6 a move to the listed address", no_post("MOVED", f"We moved to {L}"), "no_closing_signs", ONP),
+    ("6 another type of claim dropped for wording", no_post("FRANCHISE", "Not one of many"), "no_closing_signs", ONP),
+    ("6 test 1 undecided: unsure, not the label", no_post(without=["IS_BARBERSHOP"]), "no_closing_signs",
+     "UPPU unsure:barbershop"),
+    ("6 test 2 undecided: unsure, not the label", no_post(without=["OWN_SPACE"]), "no_closing_signs",
+     "PUPU unsure:storefront"),
+    ("6 test 3 undecided: unsure, not the label", no_post(without=["SHOP_TEAM"]), "no_closing_signs",
+     "PPUU unsure:independent"),
+    ("6 a failed test: not qualified, not the label", no_post("FRANCHISE", "A franchise"), "no_closing_signs",
+     "PPFU NOT_INDEPENDENT"),
+]
+
 
 # ============================================================================================ scenarios
 def scenarios(qr):
@@ -602,6 +678,30 @@ def scenarios(qr):
 
     def ck(label, ok):
         out.append((label, bool(ok)))
+
+    decided = []                                         # every decision below, for the C19 rules that always hold
+    for name, kw, operating, want in OPERATING:
+        d = build(qr, **kw)[0]
+        got = getattr(d, "operating", None), show(d)
+        decided.append(d)
+        ck(f"operating {name}: expected {operating}, {want}, got {got[0]}, {got[1]}", got == (operating, want))
+    for name, kw, *_ in CASES + ADVERSARIAL:
+        decided.append(build(qr, **kw)[0])
+    by = {x: [d for d in decided if d.result["decision"] == x] for x in lead_state.QUALIFY_DECISIONS}
+    ck("C19(a): every lead carries one operating value, and each value occurs",
+       {getattr(d, "operating", None) for d in decided}
+       == {"closed", "unclear", "confirmed_open", "not_checked", "no_closing_signs"})
+    ck("C19(b): qualified only with four passed tests, confirmed_open and no failed read or model call",
+       by["qualified"] and all(getattr(d, "operating", None) == "confirmed_open" and not d.read_failed
+                               and show(d) == ALL_PASS for d in by["qualified"]))
+    ck("C19(b): the label only with tests 1 to 3 passed, no_closing_signs and no failed read or model call",
+       by.get("open_not_proven") and all(d.operating == "no_closing_signs" and not d.read_failed and show(d) == ONP
+                                         for d in by["open_not_proven"]))
+    d = build(qr, **no_post())[0]
+    ck("C19(c): the label has its own decision and reason code, and names no undecided test",
+       [d.result[k] for k in ("decision", "reason_code", "unsure_test")] == ["open_not_proven", "OPEN_NOT_PROVEN", None])
+    ck("C19: its evidence is the quotes of tests 1 to 3",
+       [e["test"] for e in d.result["evidence"]] == ["barbershop", "storefront", "independent"])
 
     for name, kw, want in CASES:
         got = show(build(qr, **kw)[0])
@@ -915,6 +1015,14 @@ def scenarios(qr):
                                 ("DATED_POST", TEAM), ("OWN_SPACE", TEAM), ("MOVED", TEAM, {"status": "future"})])[0].dropped
     ck("decide: dropped claims are counted by reason",
        dropped == {"quote": 1, "wording": 1, "page": 1, "date": 1, "address": 1, "status": 1})
+    d = build(qr, add=[NOW_SHUT], claims=[("CLOSED", "Gone", {"person": "Pellagrix"}), ("CLOSED", NOW_SHUT)])[0]
+    ck("decide: each dropped claim is kept with its reason, in the order given, and is no evidence",
+       getattr(d, "dropped_claims", None) == ((qr.Claim("CLOSED", "p1", "Gone", "current", "Pellagrix"), "quote"),
+                                              (qr.Claim("CLOSED", "p1", NOW_SHUT, "current", None), "wording"))
+       and d.dropped == {"quote": 1, "wording": 1}
+       and [e["claim"] for e in d.result["evidence"]] == [type_ for type_, _ in GOOD])
+    ck("decide: the dropped claims do not show in the text form of a decision (C21)",
+       "Pellagrix" not in repr(d) and "dropped_claims" not in repr(d))
     ck("decide: a page that fails C2 drops its claims as not this shop's site",
        build(qr, home_page=html(HOME, title="Ulverdane"))[0].dropped == {"not_this_site": 4})
     return out
@@ -1028,8 +1136,25 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
     ("8 location threshold 3 changed to 4", "CHAIN_MIN_LOCATIONS = 3", "CHAIN_MIN_LOCATIONS = 4", "case t3: 3 locations"),
     ("9 date limit removed", "0 <= (read_date - d).days <= MAX_POST_AGE_DAYS", "0 <= (read_date - d).days",
      "case t4: post 366 days old"),
-    ("10 failed read allowed to qualify", "elif read_failed:", "elif False:",
+    ("10 failed read allowed to qualify", 'operating == "confirmed_open" and not read_failed:', 'operating == "confirmed_open":',
      "case reads: all tests pass but the model call failed"),
+    # ---- C19
+    ("C19 the label called qualified", '"open_not_proven", "OPEN_NOT_PROVEN", None', '"qualified", None, None',
+     "operating 6 no post, no statement"),
+    ("C19 the label without test 1 to 3", 'elif undecided and undecided[0] != "operating":', "elif False:",
+     "operating 6 test 1 undecided"),
+    ("C19 an undecided closing ignored (2)", 'if test4.result == "undecided" and test4.support:', "if False:",
+     "operating 2 an undecided closing:"),
+    ("C19 a failed read not looked at (4)", "if read_failed or not shop_page_read:", "if not shop_page_read:",
+     "operating 4 the model call failed"),
+    ("C19 a site that is not the shop's counts as checked (4)", "if read_failed or not shop_page_read:", "if read_failed:",
+     "operating 4 another business's site"),
+    ("C19 a closing dropped for wording ignored (5)", 'in ("wording", "person")', 'in ("person",)',
+     "operating 5 'we are now closed':"),
+    ("C19 a move dropped for its person ignored (5)", 'in ("wording", "person")', 'in ("wording",)',
+     "operating 5 a move with a person"),
+    ("C19 any dropped claim makes it unclear (5)", 'c.type in ("MOVED", "CLOSED") and why in', "why in",
+     "operating 6 another type of claim"),
     ("11 test order swapped", "for t in QUALIFY_TESTS if tests[t].result == \"fail\"",
      "for t in reversed(QUALIFY_TESTS) if tests[t].result == \"fail\"", "case decision: two fails"),
     # ---- one for each ruling

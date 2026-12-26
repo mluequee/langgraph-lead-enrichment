@@ -13,7 +13,8 @@ recorded in intake only: they add no reason code, set no route and do not stop a
 Phase 3: qualify (src/qualify_stage.py; protocol Appendix C) is the stub unless a runner is passed in; the stub is
 qualify_node, a placeholder that decides nothing. Routing (C10): not_qualified carries its reason code, marks owner and
 contact 'skipped' and goes to score_route like an intake skip (status 'ok', route None). unsure carries UNSURE, and
-QUALIFY_READ_FAILED after a failed read (C9), goes on to owner and contact, and ends needs_review.
+QUALIFY_READ_FAILED after a failed read (C9), goes on to owner and contact, and ends needs_review. open_not_proven (C19)
+carries OPEN_NOT_PROVEN and goes on as a qualified lead does: that code alone never sends a lead to needs_review.
 
 Phase 1: every other stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
 bookkeeping: score_route sends a lead that carries an error or a forced-review reason to route 'needs_review'
@@ -120,6 +121,8 @@ def make_qualify_node(runner):
             out["stage_status"].update({"owner": "skipped", "contact": "skipped"})
         elif q["decision"] == "unsure":
             out["reason_codes"] = ["UNSURE"] + [qualify_stage.QUALIFY_READ_FAILED] * q["read_failed"]
+        elif q["decision"] == "open_not_proven":
+            out["reason_codes"] = [q["reason_code"]]
         return out
     return qualify
 

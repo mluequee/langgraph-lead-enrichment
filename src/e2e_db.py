@@ -672,18 +672,22 @@ def _qualify_failures(qualify_json, stage_status_json):
     if set(tests) != set(lead_state.QUALIFY_TESTS):      # without them a missing quote would not show
         failures += 1
     shown = {e.get("test") for e in evidence}
-    failures += sum(1 for name, t in tests.items() if t.get("result") in ("pass", "fail") and name not in shown)
-    if (tests.get("independent") or {}).get("result") == "pass" \
+    needed = {name for name, t in tests.items() if t.get("result") in ("pass", "fail")}
+    labelled = q.get("decision") == "open_not_proven"
+    if labelled:                                         # C19(b): it rests on tests 1 to 3, whatever is stored for them
+        needed |= set(lead_state.QUALIFY_TESTS[:3])
+    failures += len(needed - shown)
+    if (labelled or (tests.get("independent") or {}).get("result") == "pass") \
             and not any(r.get("outcome") == "read" for r in q.get("reads") or []):
-        failures += 1                                    # C5: a pass by absence lists the pages read
+        failures += 1                                    # C5: a pass by absence lists the pages read; C19: so does the label
     return failures
 
 
 def qualify_evidence_check(conn, graph_run_id, lead_keys=None, quiet=False):
     """The field evidence check over every qualify evidence entry of a graph run (all its leads, or lead_keys). Also a
     failure: a passed or failed test with no entry, a passed test 3 with no page listed as read, a result without its
-    four tests, and a stage that ran with nothing stored. Returns the failure count; prints one counts-only line unless
-    quiet."""
+    four tests, a stage that ran with nothing stored, and an open_not_proven lead (C19) with no entry for test 1, 2 or 3
+    or with no page listed as read. Returns the failure count; prints one counts-only line unless quiet."""
     rows = conn.execute("SELECT lead_key, stage_status_json, qualify_json FROM graph_results WHERE graph_run_id = ?",
                         (graph_run_id,)).fetchall()
     if lead_keys is not None:

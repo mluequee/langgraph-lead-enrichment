@@ -39,7 +39,7 @@ recorded as source_job records it (git rev-parse HEAD).
 
 Console: counts, reason codes and the graph run id only; never a business name, an owner name or a lead key. Skip
 lines count real skips only (protocol B12(a)); flag codes (B12(c)) get their own "flags by reason" line. A live qualify
-adds its decisions, reason codes, reads and spend.
+adds its decisions, reason codes, operating values (C19), reads and spend.
 """
 import argparse
 import asyncio
@@ -168,6 +168,8 @@ def qualify_lines(states):
         "qualify reason codes: " + _counted(codes, (*lead_state.QUALIFY_REASONS, qualify_stage.QUALIFY_READ_FAILED)),
         "qualify first undecided test: " + _counted(collections.Counter(
             q["unsure_test"] for q in results if q["unsure_test"]), lead_state.QUALIFY_TESTS),
+        "qualify operating: " + _counted(collections.Counter(q["operating"] for q in results if q.get("operating")),
+                                         lead_state.OPERATING_VALUES),
         f"qualify sites: own {sites['own']}   none {sites['none']}   not permitted {sites['not_permitted']}   text cut "
         f"{sum(q['chars_cut'] > 0 for q in results)}   shows a different address "
         f"{sum(q['address_differs'] is True for q in results)}   pages not this shop's "

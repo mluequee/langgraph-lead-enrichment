@@ -127,6 +127,13 @@ def good_result():
             "reads": [{"page_id": "p1", "kind": "home", "url": "https://wexolund.example/", "outcome": "read"}]}
 
 
+def not_proven(q, without=None):
+    """Turns good_result() into an open_not_proven one (C19): test 4 undecided, no entry for it, nor for without."""
+    q.update(decision="open_not_proven", reason_code="OPEN_NOT_PROVEN",
+             evidence=[e for e in q["evidence"] if e["test"] not in ("operating", without)])
+    q["tests"]["operating"].update(result="undecided")
+
+
 def store(db, conn, run_id, key, qualify, stage="ok"):
     db.write_graph_result(conn, run_id, {"lead_key": key, "status": "ok", "route": None, "intake": None,
                                          "stage_status": {"qualify": stage}, "qualify": qualify})
@@ -163,6 +170,14 @@ def evidence_scenarios(db):
          lambda q: (q["tests"]["operating"].update(result="undecided"), q["evidence"].pop())[2:])
     case("a test 3 pass with no page listed", 1, lambda q: q.update(reads=[]))
     case("a test 3 pass with only a failed page listed", 1, lambda q: q["reads"][0].update(outcome="failed"))
+    for name in TESTS[:3]:                                   # C19: an open_not_proven lead rests on tests 1 to 3
+        case(f"open_not_proven with no entry for {name}", 1, lambda q, name=name: not_proven(q, name))
+        case(f"open_not_proven with {name} stored as undecided and no entry", 1,
+             lambda q, name=name: (not_proven(q, name), q["tests"][name].update(result="undecided"))[2:])
+    case("open_not_proven, complete", 0, not_proven)
+    case("open_not_proven with no page listed as read", 1, lambda q: (not_proven(q), q["reads"][0].update(outcome="failed"))[2:])
+    case("open_not_proven with no page listed as read, test 3 stored as undecided", 1,
+         lambda q: (not_proven(q), q["tests"]["independent"].update(result="undecided"), q.update(reads=[]))[3:])
     case("a decision with no test results stored", 1, lambda q: q.pop("tests") and None)
     case("a decided lead with one test missing", 1, lambda q: (q["tests"].pop("operating"), q["evidence"].pop())[2:])
     case("stage ok with nothing stored", 1, lambda q: "none")
@@ -200,6 +215,7 @@ SHOWN_PHONE = "(704) 555-0178"
 IS_BARBER, TEAM = "We are a neighborhood barbershop", "Our barbers are here six days a week"
 POST = "December 1, 2026: new chairs are in"
 WOMENS = "Women's color from $80"
+NOW_SHUT = "We are now closed"                              # not C6 wording: dropped for wording, so C19 says unclear
 FAR_TEXT = "Pranquilde fustavane yorvellan"                 # on the page, far from every quote: never stored
 COINED = ("skavrinth", "olvenquist", "dathrimore", "wexolund", "pranquilde", "fustavane", "yorvellan", "tormundelle",
           "brelquavis")
@@ -331,7 +347,9 @@ STAGE_CASES = [  # (name, pages, claims, website, expected, read_failed, model c
     ("baseline", None, GOOD, SITE + "/", "PPPP qualified", False, True),
     ("women's color", {"/": html([*HOME, WOMENS])}, (*GOOD, ("SALON_SERVICES", WOMENS)), SITE + "/",
      "FPPP NOT_BARBERSHOP", False, True),
-    ("no post", None, GOOD[:3], SITE + "/", "PPPU unsure:operating", False, True),
+    ("no post", None, GOOD[:3], SITE + "/", "PPPU OPEN_NOT_PROVEN", False, True),
+    ("no post, 'we are now closed'", {"/": html([*HOME, NOW_SHUT])}, (*GOOD[:3], ("CLOSED", NOW_SHUT)), SITE + "/",
+     "PPPU unsure:operating", False, True),
     ("another business's site", {"/": html(HOME, title="Tormundelle", footer="Call (704) 555-0199")}, GOOD, SITE + "/",
      "UUUU unsure:barbershop", False, False),
     ("quote not on the page", None, (("IS_BARBERSHOP", "the best barbershop in the state"), *GOOD[1:]), SITE + "/",
@@ -436,6 +454,8 @@ def stage_scenarios(qs):
             c[0], "p1", c[1], "current", None) for c in claims], TODAY)
         ck(f"stage: {name}: the same result as the rules alone",
            {k: q[k] for k in direct.result} == direct.result)
+        ck(f"stage: {name}: the operating value of the rules is stored",
+           q.get("operating") == getattr(direct, "operating", None) and q.get("operating") in lead_state.OPERATING_VALUES)
         if website != SITE + "/":
             ck(f"stage: {name}: no request at all", net.calls == [])
 
@@ -556,6 +576,9 @@ def stage_scenarios(qs):
        and letters(q) == "PPPP qualified")
     q = run_stage(make_runner(qs, FakeModel((*GOOD, ("CLOSED", "not there")))))
     ck("stored: dropped claims are counted by reason", q["dropped"] == {"quote": 1})
+    q = run_stage(make_runner(qs, FakeModel((*GOOD, ("CLOSED", "Fustavane is gone", {"person": "Fustavane"})))))
+    ck("stored: no quote and no person of a dropped claim (C21 is not built yet)", q["dropped"] == {"quote": 1}
+       and "fustavane" not in json.dumps(q).lower())
     q = run_stage(make_runner(qs, net=Net({"/": html([*HOME, "Pellet " * 6000])})))
     ck("stored: a text cut is recorded", q["chars_cut"] > 0 and q["site"] == "own")
 
@@ -701,9 +724,23 @@ class Owner:
         return owner_node.blank_output("stub")
 
 
-def through(lg, runner, state=None, timeouts=None):
+class FailedOwner(Owner):
+    """An owner stage that ends with an error of its own: a Get Persons error, or an exception."""
+
+    def __init__(self, raises=False):
+        super().__init__()
+        self.raises = raises
+
+    async def __call__(self, state):
+        out = await super().__call__(state)
+        if self.raises:
+            raise RuntimeError(SECRET)
+        return {**out, "gp_status": "error"}
+
+
+def through(lg, runner, state=None, timeouts=None, owner=None):
     """(final state, owner calls) of one lead through one copy of lead_graph."""
-    owner = Owner()
+    owner = owner or Owner()
     g = lg.build_lead_graph(owner_runner=owner, qualify_runner=runner, timeouts=timeouts)
     return asyncio.run(g.ainvoke(state or make_state())), len(owner.calls)
 
@@ -734,7 +771,22 @@ def graph_scenarios(qs, lg):
     ck("graph: not_qualified skips owner and contact, carries its code, status ok, route None",
        owner == 0 and statuses(s) == ["ok", "ok", "skipped", "skipped", "placeholder", "placeholder"]
        and (s["reason_codes"], s["route"], s["status"]) == (["NOT_BARBERSHOP"], None, "ok") and s["owner"] is None)
-    s, owner = through(lg, make_runner(qs, FakeModel(GOOD[:3])))
+    label = make_runner(qs, FakeModel(GOOD[:3]))             # no dated post, nothing said about closing (C19)
+    s, owner = through(lg, label)
+    ck("graph: open_not_proven goes on as a qualified lead does, with its reason code: owner runs, route None, status ok",
+       s["qualify"]["decision"] == "open_not_proven" and owner == 1 and statuses(s) == RAN
+       and (s["reason_codes"], s["route"], s["status"]) == (["OPEN_NOT_PROVEN"], None, "ok"))
+    s, owner = through(lg, label, owner=FailedOwner())
+    ck("graph: open_not_proven with an owner error goes to needs_review for that error and keeps its label",
+       s["qualify"]["decision"] == "open_not_proven" and owner == 1
+       and (s["reason_codes"], s["route"], s["status"])
+       == (["OPEN_NOT_PROVEN", owner_node.OWNER_GP_ERROR], "needs_review", "needs_review"))
+    s, owner = through(lg, label, owner=FailedOwner(raises=True))
+    ck("graph: open_not_proven with a failed owner node keeps its label",
+       s["qualify"]["decision"] == "open_not_proven" and owner == 1
+       and (s["reason_codes"], s["route"], s["status"])
+       == (["OPEN_NOT_PROVEN", "NODE_ERROR:owner:RuntimeError"], "needs_review", "error"))
+    s, owner = through(lg, make_runner(qs, FakeModel(GOOD[1:])))
     ck("graph: unsure goes to needs_review, and owner still runs", owner == 1 and statuses(s) == RAN
        and (s["reason_codes"], s["route"], s["status"]) == (["UNSURE"], "needs_review", "needs_review"))
     s, owner = through(lg, make_runner(qs, net=Net(linked({"/prices": (500, "")}))))
@@ -858,12 +910,19 @@ _q = {k: json.loads(r["qualify_json"]) for k, r in _rows.items()}
 check("run: exit 0, five rows, four calls, owner on every lead but the not_qualified one", _exc is None and _rc == 0
       and sorted(_rows) == KEYS and len(_model.sent) == 4 and _owner.calls == [KEYS[0], *KEYS[2:]])
 check("run: decisions and routes stored", [_q[k]["decision"] for k in KEYS]
-      == ["qualified", "not_qualified", "unsure", "unsure", "qualified"]
-      and [_rows[k]["route"] for k in KEYS] == [None, None, "needs_review", "needs_review", None])
+      == ["qualified", "not_qualified", "unsure", "open_not_proven", "qualified"]
+      and [_rows[k]["route"] for k in KEYS] == [None, None, "needs_review", None, None])
+check("run: an open_not_proven lead is stored with its reason code and status ok",
+      json.loads(_rows[KEYS[3]]["reason_codes_json"]) == ["OPEN_NOT_PROVEN"] and _rows[KEYS[3]]["status"] == "ok")
 check("run: 0 evidence failures", e2e_db.qualify_evidence_check(_conn, "qa-full", KEYS, quiet=True) == 0)
-check("run: the summary has the decisions", "qualified 2   not_qualified 1   unsure 2   no decision 0" in _text)
-check("run: the summary has the reason codes and the undecided tests", "NOT_BARBERSHOP 1   UNSURE 2" in _text
-      and "barbershop 1   operating 1" in _text)
+check("run: the summary has the decisions, open_not_proven apart from qualified",
+      "qualify live: qualified 2   not_qualified 1   unsure 1   open_not_proven 1   no decision 0\n" in _text)
+check("run: the summary has the reason codes and the undecided tests", "NOT_BARBERSHOP 1   UNSURE 1   OPEN_NOT_PROVEN 1" in _text
+      and "qualify first undecided test: barbershop 1\n" in _text)
+check("run: the summary has the leads by operating value",
+      "qualify operating: confirmed_open 3   not_checked 1   no_closing_signs 1\n" in _text)
+check("run: beyond the fixed codes no console line says 'open' (C19(c))",
+      "open" not in re.sub("open_not_proven|confirmed_open|OPEN_NOT_PROVEN", "", _text).lower())
 check("run: the summary has the spend", "$0.1320 of cap $4.00   calls 4   not settled 0" in _text)
 check("run: the ledger is beside the checkpoint", files("qa-full") == ["qa-full.keys.txt", "qa-full.spend.txt", "qa-full.sqlite"])
 check("run: nothing traced", _model.traced == [False] * 4)
@@ -1109,12 +1168,26 @@ MUTATIONS = [   # (name, module, scenarios, changes, start of a check that must 
      "graph: not_qualified skips owner"),
     ("unsure not forced to review", "lead_graph", on_graph,
      [('"UNSURE", qualify_stage.QUALIFY_READ_FAILED)', ")")], "graph: unsure goes to needs_review"),
+    ("open_not_proven carries no reason code", "lead_graph", on_graph,
+     [('elif q["decision"] == "open_not_proven":', "elif False:")], "graph: open_not_proven goes on"),
+    ("open_not_proven forced to review", "lead_graph", on_graph,
+     [('"UNSURE", qualify_stage.QUALIFY_READ_FAILED)', '"UNSURE", "OPEN_NOT_PROVEN", qualify_stage.QUALIFY_READ_FAILED)')],
+     "graph: open_not_proven goes on"),
+    ("open_not_proven skips owner", "lead_graph", on_graph,
+     [('.get("decision") == "not_qualified" else "go"', '.get("decision") in ("not_qualified", "open_not_proven") else "go"')],
+     "graph: open_not_proven goes on"),
+    ("the operating value not stored", "qualify_stage", on_stage, [('"operating": d.operating,', "")],
+     "stage: baseline: the operating value"),
     ("QUALIFY_READ_FAILED left out", "lead_graph", on_graph,
      [(' + [qualify_stage.QUALIFY_READ_FAILED] * q["read_failed"]', "")], "graph: unsure after a failed read"),
     ("evidence: an entry with no quote accepted", "e2e_db", evidence_scenarios,
      [('not e.get("quote") or not field_evidence_ok(', "not field_evidence_ok(")], "evidence: an entry with no quote"),
     ("evidence: a result with no entry accepted", "e2e_db", evidence_scenarios,
-     [('in ("pass", "fail") and name not in shown', 'in ("pass", "fail") and False')], "evidence: a pass with no entry"),
+     [("failures += len(needed - shown)", "failures += 0")], "evidence: a pass with no entry"),
+    ("evidence: tests 1 to 3 of an open_not_proven lead not needed", "e2e_db", evidence_scenarios,
+     [("needed |= set(lead_state.QUALIFY_TESTS[:3])", "pass")], "evidence: open_not_proven with storefront stored as undecided"),
+    ("evidence: the pages of an open_not_proven lead not needed", "e2e_db", evidence_scenarios,
+     [("if (labelled or ", "if (")], "evidence: open_not_proven with no page listed as read, test 3"),
     ("evidence: the pages of a test 3 pass not needed", "e2e_db", evidence_scenarios,
      [('any(r.get("outcome") == "read" for r in q.get("reads") or [])', "True")], "evidence: a test 3 pass with no page"),
 ]

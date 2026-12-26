@@ -1,4 +1,4 @@
-"""Free checks for eval/score_e2e_qualify.py (protocol Appendix C, C13). Offline (e2e_offline guard, which tests itself).
+"""Free checks for eval/score_e2e_qualify.py (protocol Appendix C, C13, C19(e), C23). Offline (e2e_offline guard, which tests itself).
 
     python eval/test_score_e2e_qualify.py
 
@@ -57,7 +57,8 @@ TESTS = ls.QUALIFY_TESTS
 # ------------------------------------------------------------------------------------------------ the plan
 # lead        truth (L2)               system
 # 0-11        qualified                qualified
-# 12-14       qualified                unsure, operating
+# 12, 14      qualified                unsure, operating
+# 13          qualified                open_not_proven
 # 15          qualified                unsure, barbershop (no website)
 # 16          qualified                qualify timeout
 # 17          qualified                not_qualified, NOT_OPERATING
@@ -70,14 +71,17 @@ TESTS = ls.QUALIFY_TESTS
 # 32          not qualified            unsure, home page not read
 # 33          not qualified            unsure, the model call failed, cost unknown
 # 34, 35      not qualified            unsure: platform website; no website
-# 36, 37, 38  not qualified            unsure, operating, operating, independent
+# 36, 37      not qualified            open_not_proven; truth NOT_OPERATING and NO_STOREFRONT
+# 38          not qualified            unsure, independent
 # 39          DUPLICATE_ADDRESS        qualify error
 # 40          unsure                   qualified
 # 41          unsure                   not_qualified
-# 42, 43, 44  unsure                   unsure, operating, operating, storefront
+# 42          unsure                   open_not_proven
+# 43, 44      unsure                   unsure, operating, storefront
 TRUTH_CODES = {**dict.fromkeys(range(19, 40), "NOT_OPERATING"), 22: "NOT_BARBERSHOP", 23: "NOT_BARBERSHOP",
                24: "NO_STOREFRONT", 25: "NO_STOREFRONT", 26: "NOT_INDEPENDENT", 27: "NOT_INDEPENDENT",
-               29: "DUPLICATE_ADDRESS", 30: "NOT_INDEPENDENT", 31: "NO_STOREFRONT", 39: "DUPLICATE_ADDRESS"}
+               29: "DUPLICATE_ADDRESS", 30: "NOT_INDEPENDENT", 31: "NO_STOREFRONT", 37: "NO_STOREFRONT",
+               39: "DUPLICATE_ADDRESS"}
 
 
 def truth(i):
@@ -101,12 +105,16 @@ def result(decision, code=None, undecided=None, **change):
         tests = dict.fromkeys(TESTS, "pass")
     elif decision == "not_qualified":
         tests = {t: "fail" if t == FAIL_TEST[code] else "undecided" for t in TESTS}
+    elif decision == "open_not_proven":
+        tests = {t: "undecided" if t == "operating" else "pass" for t in TESTS}
     else:
         tests = {t: "pass" if TESTS.index(t) < TESTS.index(undecided) else "undecided" for t in TESTS}
+    operating = {"qualified": "confirmed_open", "open_not_proven": "no_closing_signs"}.get(
+        decision, "closed" if code == "NOT_OPERATING" else "unclear")
     r = {"decision": decision, "reason_code": "UNSURE" if undecided else code, "unsure_test": undecided,
          "evidence": [{"url": PAGE, "retrieved_at": "2026-12-23", "source_text": f"Hi. {QUOTE}. Bye.", "test": t,
                        "claim": "SHOP_TEAM", "quote": QUOTE} for t in TESTS if tests[t] != "undecided"],
-         "tests": {t: {"result": tests[t], "note": "quote"} for t in TESTS},
+         "tests": {t: {"result": tests[t], "note": "quote"} for t in TESTS}, "operating": operating,
          "site": "own", "reads": [page()], "chars_cut": 0, "read_failed": False, "model_error": None,
          "usage": {"model": MODEL, "input_tokens": 9000, "output_tokens": 1500, "usd": 0.03,
                    "prompt_version": "qualify-1"}, "address_differs": False, "dropped": {}}
@@ -119,6 +127,10 @@ NO_COST = {"model": None, "input_tokens": None, "output_tokens": None, "usd": No
 
 def unsure(test, **change):
     return result("unsure", undecided=test, **change)
+
+
+def not_proven(**change):
+    return result("open_not_proven", "OPEN_NOT_PROVEN", **change)
 
 
 def keep(q, stage="ok", flags=()):
@@ -135,7 +147,8 @@ def baseline():
     """{lead number: row} of the plan."""
     rows = {i: keep(result("qualified")) for i in (*range(12), 19, 20, 21, 40)}
     rows.update({i: keep(result("not_qualified", TRUTH_CODES[i])) for i in range(22, 29)})
-    rows.update({i: keep(unsure("operating")) for i in (12, 13, 14, 36, 37, 42, 43)})
+    rows.update({i: keep(unsure("operating")) for i in (12, 14, 43)})
+    rows.update({i: keep(not_proven()) for i in (13, 36, 37, 42)})
     none = {"site": "none", "reads": [], "usage": NO_CALL, "address_differs": None}
     rows.update({
         15: keep(unsure("barbershop", **none)), 16: keep(None, "timeout"),
@@ -243,80 +256,92 @@ def scenario(name):
     return add
 
 
-def gate_lines(text):
-    """{gate: its word} from the gate table."""
-    lines = text.split("\ngates:\n")[-1].splitlines()
-    return {x.split()[0]: x.split()[1] for x in lines if x.startswith("  Q-G")}
+RECORDED = "phase 3 result as recorded, not rescored (tag e2e-phase3-recorded): Q-G1 FAIL, Q-G2 FAIL\n"
 
 
-def gates_are(text, **want):
-    """All gates pass but the ones named; g5 always 'by test'."""
-    return gate_lines(text) == {"Q-G1": want.get("g1", "PASS"), "Q-G2": want.get("g2", "PASS"), "Q-G3": want.get("g3", "PASS"),
-                                "Q-G4": want.get("g4", "PASS"), "Q-G5": "by"} and "Q-G5 PASS" not in text
+def not_gated(rc_text_out, g1="12 of 15", g2="12 of 19", g3=0, g4=0):
+    """A scored run: exit 0, the four numbers, 'not gated (C23)' in place of each result, and no verdict of its own."""
+    rc, text, _out = rc_text_out
+    want = (f"\ngates:\n  Q-G1 not gated (C23)   {g1}\n  Q-G2 not gated (C23)   {g2}\n"
+            f"  Q-G3 not gated (C23)   evidence failures {g3}\n"
+            f"  Q-G4 not gated (C23)   qualified after a failed required read {g4}\n")
+    return rc == 0 and want in text and RECORDED in text and not re.search("PASS|FAIL|RESULT", text.replace(RECORDED, ""))
 
 
-# ---------------------------------------------------------------------------------------- scenarios: the gates
+# --------------------------------------------------------------------- scenarios: the numbers, not gated (C23)
 
-@scenario("gates: the plan passes, 12 of 15 is exactly 80%")
+@scenario("not gated: the four numbers of the plan, no verdict, exit 0")
 def _(m):
-    rc, text, _out = score(m, "base")
-    return rc == 0 and gates_are(text) and "RESULT PASS" in text and "12/15 = 80.0%" in text
+    return not_gated(score(m, "base"))
 
 
-@scenario("Q-G1: 11 of 14 is just under 80% and fails")
+@scenario("not gated: the phase 3 result is stated as recorded, both failures")
 def _(m):
-    rc, text, _out = score(m, "g1-under")
-    return rc == 1 and gates_are(text, g1="FAIL") and "RESULT FAIL: Q-G1" in text
+    return RECORDED in score(m, "base")[1]
 
 
-@scenario("Q-G2: 10 correct of 19 passes")
+@scenario("not gated: a low precision and a low recall give numbers and exit 0")
 def _(m):
-    rc, text, _out = score(m, "g2-ten")
-    return rc == 0 and gates_are(text) and "10/19 = 52.6%" in text
+    out = score(m, "g1-under"), score(m, "g2-nine")
+    return not_gated(out[0], "11 of 14", "11 of 19") and "11/14 = 78.6%" in out[0][1] \
+        and not_gated(out[1], "9 of 11", "9 of 19") and "9/19 = 47.4%" in out[1][1]
 
 
-@scenario("Q-G2: 9 correct of 19 fails")
+@scenario("Q-G3: one evidence failure is counted")
 def _(m):
-    rc, text, _out = score(m, "g2-nine")
-    return rc == 1 and gates_are(text, g2="FAIL") and "9/19 = 47.4%" in text
+    return not_gated(score(m, "g3-one"), g3=1)
 
 
-@scenario("Q-G3: one evidence failure fails")
+@scenario("Q-G4: one lead called qualified after a failed read is counted, also on an unsure truth row")
 def _(m):
-    rc, text, _out = score(m, "g3-one")
-    return rc == 1 and gates_are(text, g3="FAIL") and "evidence failures 1" in text
-
-
-@scenario("Q-G4: one lead called qualified after a failed read fails, also on an unsure truth row")
-def _(m):
-    rc, text, _out = score(m, "g4-one")
-    return rc == 1 and gates_are(text, g4="FAIL") and "qualified after a failed required read 1" in text
+    return not_gated(score(m, "g4-one"), g4=1)
 
 
 @scenario("Q-G4: a linked page that answers 404 or 410 is no failed read")
 def _(m):
-    rc, text, _out = score(m, "g4-missing")
-    return rc == 0 and gates_are(text)
+    return not_gated(score(m, "g4-missing"))
 
 
 @scenario("Q-G4: the count comes from the reads, not from the stored read_failed or a reason code")
 def _(m):
-    return m.gates(m.score_qualify([KEY[0]], {KEY[0]: LABELS[KEY[0]]}, {KEY[0]: keep(result("qualified", read_failed=True))}),
-                   0)["Q-G4"] == "PASS"
+    return m.score_qualify([KEY[0]], {KEY[0]: LABELS[KEY[0]]}, {KEY[0]: keep(result("qualified", read_failed=True))})["qg4"] == 0
 
 
-@scenario("no qualified call at all fails Q-G1")
+@scenario("no qualified call at all: precision is n/a")
 def _(m):
-    rc, text, _out = score(m, "none")
-    return rc == 1 and gates_are(text, g1="FAIL", g2="FAIL") and "0/0 = n/a" in text
+    out = score(m, "none")
+    return not_gated(out, "0 of 0", "0 of 19") and "0/0 = n/a" in out[1]
 
 
-@scenario("gates: exact limits, never a rounded percentage")
+# ------------------------------------------------------------------------------ scenarios: open_not_proven (C19(e))
+
+@scenario("C19: open_not_proven counts as not qualified in precision and recall")
 def _(m):
-    def g1(correct, n):
-        return m.gates({"qg1": {"correct": correct, "n": n}, "qg2": {"correct": 10}, "qg4": 0}, 0)["Q-G1"]
-    return (g1(79_999, 100_000), g1(80_000, 100_000), g1(8 * 10**20 - 1, 10**21), g1(8 * 10**20, 10**21)) == \
-        ("FAIL", "PASS", "FAIL", "PASS")
+    def one(i, q):
+        s = m.score_qualify([KEY[i]], {KEY[i]: LABELS[KEY[i]]}, {KEY[i]: keep(q)})
+        return (s["qg1"]["correct"], s["qg1"]["n"]), (s["qg2"]["correct"], s["qg2"]["n"])
+    return one(0, not_proven()) == ((0, 0), (0, 1)) and one(19, not_proven()) == ((0, 0), (0, 0)) \
+        and one(0, result("qualified")) == ((1, 1), (1, 1))
+
+
+@scenario("C19: relabelling every unsure lead moves neither precision nor recall")
+def _(m):
+    a, b = (m.score_qualify(SKEYS, LABELS, {k: keep(not_proven()) if swap and r["qualify"]
+                                            and r["qualify"]["decision"] == "unsure" else r for k, r in RESULTS.items()})
+            for swap in (False, True))
+    return (a["qg1"], a["qg2"]) == (b["qg1"], b["qg2"]) and b["system"]["open_not_proven"] > a["system"]["open_not_proven"]
+
+
+@scenario("C19: the open_not_proven line counts by truth label, the not-qualified ones by reason code")
+def _(m):
+    return m.score_qualify(SKEYS, LABELS, RESULTS)["open_not_proven"] == {
+        "n": 4, "truth": {Q: 1, NQ: 2, U: 1}, "not_qualified_by_reason": {"NO_STOREFRONT": 1, "NOT_OPERATING": 1}}
+
+
+@scenario("C19: it is no needs_review and no qualified shop called not_qualified")
+def _(m):
+    s = m.score_qualify([KEY[0]], {KEY[0]: LABELS[KEY[0]]}, {KEY[0]: keep(not_proven())})
+    return s["system"] == {"qualified": 0, "not_qualified": 0, "needs_review": 0, "open_not_proven": 1} and s["lost"]["n"] == 0
 
 
 @scenario("C9: which stored reads are failed required reads")
@@ -332,10 +357,11 @@ def _(m):
 
 # ------------------------------------------------------------------------------------ scenarios: the system call
 
-@scenario("system call: qualified, not_qualified and unsure come from the stored decision")
+@scenario("system call: qualified, not_qualified, unsure and open_not_proven come from the stored decision")
 def _(m):
-    return [m.system_call(keep(q)) for q in (result("qualified"), result("not_qualified", "NOT_OPERATING"),
-                                             unsure("operating"))] == ["qualified", "not_qualified", "needs_review"]
+    return [m.system_call(keep(q)) for q in (
+        result("qualified"), result("not_qualified", "NOT_OPERATING"), unsure("operating"), not_proven())] \
+        == ["qualified", "not_qualified", "needs_review", "open_not_proven"]
 
 
 @scenario("system call: an intake skip is not_qualified")
@@ -387,6 +413,13 @@ def _(m):
         {**result("qualified"), "decision": None})) and refuses(m, {**keep(None), "intake": None})
 
 
+@scenario("stop: a result with no operating value, a run from before C19")
+def _(m):
+    old = {k: v for k, v in result("qualified").items() if k != "operating"}
+    return refuses(m, keep(old)) and refuses(m, keep({**old, "operating": "odd"})) \
+        and stopped(score(m, "before-c19"), "before C19")
+
+
 @scenario("stop: a stored result with no list of reads, or a read outcome that is not known")
 def _(m):
     out = []
@@ -403,28 +436,33 @@ def _(m):
 
 BASE_LINES = [
     ("truth counts", "sample: 45 leads   truth: qualified 19   not qualified 21   unsure 5"),
-    ("system counts", "system: qualified 16   not_qualified 13 (intake skips 3)   needs_review 16 (stage errors 2)"),
-    ("3x3 table, truth qualified", "\n  qualified               12              2             5\n"),
-    ("3x3 table, truth not qualified", "\n  not qualified            3             10             8\n"),
-    ("3x3 table, truth unsure", "\n  unsure                   1              1             3\n"),
+    ("system counts", "system: qualified 16   not_qualified 13 (intake skips 3)   needs_review 12 (stage errors 2)   "
+                      "open_not_proven 4\n"),
+    ("table, its header", "\ntruth by system call qualified not_qualified needs_review open_not_proven\n"),
+    ("table, truth qualified", "\n  qualified               12              2             4             1\n"),
+    ("table, truth not qualified", "\n  not qualified            3             10             6             2\n"),
+    ("table, truth unsure", "\n  unsure                   1              1             2             1\n"),
+    ("open_not_proven on its own line (C19(e))", "\nopen_not_proven: leads 4   truth qualified 1   not qualified 2   unsure 1   "
+     "not qualified by reason: NO_STOREFRONT 1   NOT_OPERATING 1\n"),
     ("precision with its interval, unsure truth rows excluded and counted",
      'Q-G1 precision of "qualified": 12/15 = 80.0% (Wilson 95% 54.8%-93.0%)   unsure truth rows excluded 1'),
     ("recall with its interval", 'Q-G2 recall of "qualified": 12/19 = 63.2% (Wilson 95% 41.0%-80.9%)'),
-    ("unsure truth rows by system call", "unsure truth rows by system call: qualified 1   not_qualified 1   needs_review 3"),
+    ("unsure truth rows by system call", "unsure truth rows by system call: qualified 1   not_qualified 1   needs_review 2   "
+                                        "open_not_proven 1\n"),
     ("needs_review by undecided test", "needs_review by first undecided test: barbershop 5   storefront 1   independent 1   "
-                                       "operating 7   stage error 2"),
+                                       "operating 3   stage error 2"),
     ("qualified shops called not_qualified", "qualified shops called not_qualified: 2   by qualify 1   by an intake skip 1"),
     ("reason-code agreement", "reason-code agreement, truth and system both not qualified: 8 of 10"),
-    ("group: shared-domain flag", "  flag INTAKE_SHARED_DOMAIN           2   1/1/0           1/1/0\n"),
-    ("group: duplicate-address flag", "  flag INTAKE_DUPLICATE_ADDRESS       2   0/2/0           0/1/1\n"),
-    ("group: no flag", "  no flag                            41   18/18/5         15/11/15\n"),
-    ("group: readable site", "  site own, readable                 36   16/15/5         16/10/10\n"),
-    ("group: own site not readable", "  site own, not readable              1   0/1/0           0/0/1\n"),
-    ("group: no website", "  site none                           2   1/1/0           0/0/2\n"),
-    ("group: platform website", "  site not_permitted                  1   0/1/0           0/0/1\n"),
-    ("group: no qualify result", "  no qualify result                   5   2/3/0           0/3/2\n"),
-    ("group: DUPLICATE_ADDRESS truth rows", "  truth DUPLICATE_ADDRESS             2   0/2/0           0/1/1\n"),
-    ("group: a different address, by truth label", "  site shows a different address      4   2/1/1           3/1/0\n"),
+    ("group: shared-domain flag", "  flag INTAKE_SHARED_DOMAIN           2   1/1/0           1/1/0/0\n"),
+    ("group: duplicate-address flag", "  flag INTAKE_DUPLICATE_ADDRESS       2   0/2/0           0/1/1/0\n"),
+    ("group: no flag", "  no flag                            41   18/18/5         15/11/11/4\n"),
+    ("group: readable site", "  site own, readable                 36   16/15/5         16/10/6/4\n"),
+    ("group: own site not readable", "  site own, not readable              1   0/1/0           0/0/1/0\n"),
+    ("group: no website", "  site none                           2   1/1/0           0/0/2/0\n"),
+    ("group: platform website", "  site not_permitted                  1   0/1/0           0/0/1/0\n"),
+    ("group: no qualify result", "  no qualify result                   5   2/3/0           0/3/2/0\n"),
+    ("group: DUPLICATE_ADDRESS truth rows", "  truth DUPLICATE_ADDRESS             2   0/2/0           0/1/1/0\n"),
+    ("group: a different address, by truth label", "  site shows a different address      4   2/1/1           3/1/0/0\n"),
     ("claims dropped", "claims dropped: quote 3   date 1\n"),
     ("read failures", "failed required reads: leads 1   pages: no_response 1\n"),
     ("model errors", "model errors: timeout 1   called qualified after one 0\n"),
@@ -671,7 +709,6 @@ try:
     write_run("base")
     write_run("later-stage", status="error", route="needs_review", reason_codes=["NODE_ERROR:contact:ValueError"])
     write_run("g1-under", unqualify(11))
-    write_run("g2-ten", unqualify(10, 11, 21))
     write_run("g2-nine", unqualify(9, 10, 11, 21))
     write_run("g3-one", lambda rows: rows[0]["qualify"]["evidence"][0].update(source_text="Something else"))
     write_run("g4-one", reads(40, page(), page("contact", "failed", "http_500", None)))
@@ -682,6 +719,7 @@ try:
     write_run("missing-one", lambda rows: rows.pop(7) and None)
     write_run("extra-one", lambda rows: rows.update({45: keep(result("qualified"))}))
     write_run("odd-codes", odd)
+    write_run("before-c19", lambda rows: [r["qualify"].pop("operating") for r in rows.values() if r["qualify"]] and None)
 
     for _name, _fn in SCENARIOS.items():
         check(_name, _fn(sq) is True)
@@ -701,15 +739,21 @@ try:
     _by = {r["lead_key"]: r for r in ROWS}
     check("rows: truth and system call of each lead",
           all(_by[KEY[i]]["truth"] == truth(i)[0] for i in range(45))
-          and [_by[KEY[i]]["system"] for i in (0, 12, 16, 17, 18, 39)]
-          == ["qualified", "needs_review", "needs_review", "not_qualified", "not_qualified", "needs_review"])
+          and [_by[KEY[i]]["system"] for i in (0, 12, 13, 16, 17, 18, 39)]
+          == ["qualified", "needs_review", "open_not_proven", "needs_review", "not_qualified", "not_qualified",
+              "needs_review"])
+    check("rows: an open_not_proven lead has its reason code, and no value but its truth label says qualified or open",
+          all(_by[KEY[i]]["reason_code"] == "OPEN_NOT_PROVEN" and not re.search("qualified|open", "|".join(
+              v for k, v in _by[KEY[i]].items() if k != "truth").lower().replace("open_not_proven", ""))
+              for i in (13, 36, 37, 42)))
+    check("report: beyond the label no line says 'open' (C19(c))", "open" not in REPORT.lower().replace("open_not_proven", ""))
     check("rows: an unknown cost is 'unknown', a lead with no record is empty, no request is 0",
           [_by[KEY[i]]["usd"] for i in (33, 16, 15)] == ["unknown", "", "0.0"])
     with open(os.path.join(out_dir, "summary.json"), encoding="utf-8") as fh:
         SUMMARY = json.load(fh)
-    check("summary: gates and counts", SUMMARY["gates"] == {"Q-G1": "PASS", "Q-G2": "PASS", "Q-G3": "PASS", "Q-G4": "PASS",
-                                                            "Q-G5": "by test"}
-          and SUMMARY["table"][Q] == {"qualified": 12, "not_qualified": 2, "needs_review": 5}
+    check("summary: no gate result, and the counts", SUMMARY["gates"] == "not gated (C23)"
+          and SUMMARY["table"][Q] == {"qualified": 12, "not_qualified": 2, "needs_review": 4, "open_not_proven": 1}
+          and SUMMARY["open_not_proven"]["n"] == 4
           and SUMMARY["cost"]["unknown"] == 1)
     _files = "".join(file_bytes(os.path.join(out_dir, n)).decode() for n in os.listdir(out_dir)).lower()
     check("rows and summary: no name, address, URL or quote", not any(
@@ -731,9 +775,9 @@ try:
         [*_run, "real-live", "--qualify", "live", e2e_run.COST_FLAG], data_dir=AREA_DIR, make_client=object,
         qualify_options={"transport": dead, "resolve": lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))]}))
     check("real run: live code on a dead transport, no model call", rc == 0 and "calls 0" in _t)
-    rc, _t, _o = score(sq, "real-live")
-    check("real run: 45 needs_review after a failed read; Q-G1 and Q-G2 fail, Q-G3 and Q-G4 pass", rc == 1
-          and gates_are(_t, g1="FAIL", g2="FAIL") and "failed required reads: leads 45" in _t)
+    _scored = score(sq, "real-live")
+    check("real run: 45 needs_review after a failed read, no evidence failure", not_gated(_scored, "0 of 0", "0 of 19")
+          and "failed required reads: leads 45" in _scored[1] and "needs_review 45" in _scored[1])
     _c = e2e_db.connect(DB)
     _real = json.loads(_c.execute("SELECT qualify_json FROM graph_results WHERE graph_run_id = 'real-live'").fetchone()[0])
     _c.close()
@@ -757,15 +801,17 @@ try:
     MUTATIONS = [   # (name, old text, new text, start of the scenario that must fail)
         ("needs_review counted as qualified", 'return NEEDS_REVIEW if decision == "unsure" else decision',
          'return QUALIFIED if decision == "unsure" else decision', "system call: qualified, not_qualified"),
+        ("open_not_proven counted as qualified", 'return NEEDS_REVIEW if decision == "unsure" else decision',
+         'return {"unsure": NEEDS_REVIEW, "open_not_proven": QUALIFIED}.get(decision, decision)',
+         "C19: open_not_proven counts as not qualified"),
+        ("open_not_proven counted as needs_review", 'return NEEDS_REVIEW if decision == "unsure" else decision',
+         'return NEEDS_REVIEW if decision in ("unsure", "open_not_proven") else decision', "C19: it is no needs_review"),
+        ("a run from before C19 scored", 'if row["qualify"].get("operating") not in lead_state.OPERATING_VALUES:', "if False:",
+         "stop: a result with no operating value"),
+        ("a gate verdict printed", 'print(f"  Q-G2 {NOT_GATED} ', 'print(f"  Q-G2 PASS ', "not gated: the four numbers"),
+        ("the recorded failures left out", "    print(PHASE3_RECORDED)\n", "", "not gated: the phase 3 result"),
         ("unsure truth rows included", '"n": correct + table[ec.L2_NOT_QUALIFIED][QUALIFIED],',
          '"n": correct + table[ec.L2_NOT_QUALIFIED][QUALIFIED] + table[ec.L2_UNSURE][QUALIFIED],', "unsure truth rows stay out"),
-        ("Q-G1 >= changed to >", ">= QG1_MIN", "> QG1_MIN", "gates: the plan passes"),
-        ("Q-G2 >= changed to >", ">= QG2_MIN_CORRECT", "> QG2_MIN_CORRECT", "Q-G2: 10 correct"),
-        ("Q-G2 limit 9", "QG2_MIN_CORRECT = 10", "QG2_MIN_CORRECT = 9", "Q-G2: 9 correct"),
-        ("Q-G1 on a rounded percentage", 'Fraction(g1["correct"], g1["n"]) >= QG1_MIN',
-         'round(100 * g1["correct"] / g1["n"]) >= 80', "gates: exact limits"),
-        ("no qualified call passes Q-G1", 'g1["n"] > 0 and Fraction(', 'g1["n"] == 0 or Fraction(', "no qualified call at all"),
-        ("one evidence failure allowed", "evidence_failures == 0", "evidence_failures <= 1", "Q-G3"),
         ("Q-G4 on decided truth rows only", "call[k] == QUALIFIED and bool(failed[k])",
          "call[k] == QUALIFIED and truth[k] != ec.L2_UNSURE and bool(failed[k])", "Q-G4: one lead"),
         ("Q-G4 from the stored read_failed", "call[k] == QUALIFIED and bool(failed[k])",
@@ -774,8 +820,6 @@ try:
          'read.get("detail") in ()', "Q-G4: a linked page"),
         ("a missing home page is no failed read", 'read.get("kind") != "home" and read.get("detail")', 'read.get("detail")',
          "C9: which stored reads"),
-        ("Q-G5 reported as PASS", 'print("  Q-G5 by test:', 'print("  Q-G5 PASS by test:', "gates: the plan passes"),
-        ("a failed gate still exits 0", "return EXIT_FAIL if failed else EXIT_PASS", "return EXIT_PASS", "Q-G1: 11 of 14"),
         ("the final status decides", "    where = origin(row)\n    if where ==",
          '    where = "qualify_error" if row.get("status") == "error" else origin(row)\n    if where ==',
          "system call: the final status"),
@@ -808,7 +852,7 @@ try:
             check(f"mutation '{_name}': one replaced text and one named scenario", False)
             continue
         _rc, _t, _o = score(_m, "base")
-        check(f"mutation '{_name}': caught by '{_want}'", _hit[0](_m) is False and _rc in (0, 1) and "RESULT " in _t)
+        check(f"mutation '{_name}': caught by '{_want}'", _hit[0](_m) is False and _rc == 0 and "\ngates:\n" in _t)
 
     del off.OUT[_mark:]                                        # a broken copy may print what the scorer must not
 

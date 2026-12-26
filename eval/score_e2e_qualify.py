@@ -1,5 +1,5 @@
-"""Score the Charlotte dev qualify stage against the frozen version 2 worksheet (protocol Appendix C, C13; sections 6, 8
-and 11). Offline and read-only: no request, no model call, and the database is never created or migrated.
+"""Score the Charlotte dev qualify stage against the frozen version 2 worksheet (protocol Appendix C, C13, C19(e) and C23;
+sections 6, 8 and 11). Offline and read-only: no request, no model call, and the database is never created or migrated.
 
     python eval/score_e2e_qualify.py --area charlotte_dev --graph-run <id> --freeze-file <FREEZE_v2.txt>
         --worksheet <version 2 worksheet> [--db D --sample S --out-dir O]
@@ -11,12 +11,14 @@ sample.json are hashed and compared with the freeze file before any row is read;
 reader; 19, 21 and 5 truth labels; the run's rows are exactly the sample's leads.
 
 System call: what the stored intake and qualify decisions say, never the lead's final status or route, which a later
-stage can change. An intake skip is not_qualified. Unsure, and a failed node (section 10), is needs_review. A stub run,
-or a kept lead with neither a result nor a recorded error, stops.
+stage can change. An intake skip is not_qualified. Unsure, and a failed node (section 10), is needs_review.
+open_not_proven (C19) is a call of its own: not qualified for precision and recall, with its own line by truth label. A
+stub run, a kept lead with neither a result nor a recorded error, or a run from before C19 (no operating value) stops.
 
-Gates (exit 0 only if Q-G1 to Q-G4 pass, 1 when one fails):
-  Q-G1  precision of "qualified" >= 80%; unsure truth rows excluded and counted; nothing to measure is a fail
-  Q-G2  at least 10 of the 19 qualified leads called qualified
+Not gated (C23): the numbers of C13 are printed with no verdict, and the exit code is 0 when the run was scored. The phase 3
+result stands as recorded, with Q-G1 and Q-G2 FAIL; its score is reproduced from tag e2e-phase3-recorded, not here.
+  Q-G1  precision of "qualified"; unsure truth rows excluded and counted
+  Q-G2  how many of the 19 qualified leads were called qualified
   Q-G3  0 failures of e2e_db.qualify_evidence_check over the run
   Q-G4  0 leads, whatever their truth label, called qualified after a failed required read (C9), from the stored reads
   Q-G5  by test, not computed here
@@ -38,7 +40,6 @@ import sqlite3
 import sys
 import urllib.parse
 from collections import Counter
-from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -47,16 +48,16 @@ from e2e_common import e2e_db                     # noqa: E402
 import e2e_freeze as fz                           # noqa: E402
 import lead_state                                 # noqa: E402
 import source_intake                              # noqa: E402
-from score_e2e_source_intake import (EXIT_FAIL, EXIT_PASS, EXIT_STOP, L2, L2_VALUES, REASON, RUN_ID_RE, Stop,  # noqa: E402
+from score_e2e_source_intake import (EXIT_PASS, EXIT_STOP, L2, L2_VALUES, REASON, RUN_ID_RE, Stop,  # noqa: E402
                                      check_sample, rate, read_inputs, read_label_dict, sha256_bytes, tri,
                                      worksheet_lines)
 
-QG1_MIN = Fraction(80, 100)                       # C13
-QG2_MIN_CORRECT = 10                              # C13: of the 19 qualified leads
+NOT_GATED = "not gated (C23)"
+PHASE3_RECORDED = "phase 3 result as recorded, not rescored (tag e2e-phase3-recorded): Q-G1 FAIL, Q-G2 FAIL"      # C23
 EXPECTED_TRUTH = (19, 21, 5)                      # version 2 labels: qualified, not qualified, unsure
 SCORE_DIR = "score_qualify"
-SYSTEM = ("qualified", "not_qualified", "needs_review")
-QUALIFIED, NOT_QUALIFIED, NEEDS_REVIEW = SYSTEM
+SYSTEM = ("qualified", "not_qualified", "needs_review", "open_not_proven")
+QUALIFIED, NOT_QUALIFIED, NEEDS_REVIEW, OPEN_NOT_PROVEN = SYSTEM
 V2_FREEZE_KEYS = ("v1_worksheet_sha256", "l1_changed", "l2_changed")
 DUPLICATE = "DUPLICATE_ADDRESS"
 
@@ -99,7 +100,8 @@ def origin(row):
 
 
 def system_call(row: dict) -> str:
-    """'qualified', 'not_qualified' or 'needs_review', from the stored intake and qualify decisions only."""
+    """'qualified', 'not_qualified', 'needs_review' or 'open_not_proven', from the stored intake and qualify decisions
+    only."""
     where = origin(row)
     if where == "intake_skip":
         return NOT_QUALIFIED
@@ -112,6 +114,8 @@ def system_call(row: dict) -> str:
     decision = row["qualify"]["decision"]
     if decision is None:
         raise Stop("a stored qualify result holds no decision.")
+    if row["qualify"].get("operating") not in lead_state.OPERATING_VALUES:
+        raise Stop("a stored qualify result has no operating value: a run from before C19 is not rescored (C23).")
     return NEEDS_REVIEW if decision == "unsure" else decision
 
 
@@ -154,7 +158,7 @@ def truth_counts(keys, labels):
 
 
 def _reason_code(row):
-    """The Appendix A code of a not_qualified call; an intake skip gives the one its primary reason maps to."""
+    """The stored code of a not_qualified or open_not_proven call; an intake skip gives the one its primary reason maps to."""
     if origin(row) == "qualify":
         return row["qualify"]["reason_code"]
     reasons = row["intake"].get("reasons")
@@ -171,6 +175,7 @@ def score_qualify(keys, labels, results) -> dict:
     q = {k: results[k]["qualify"] for k in keys if where[k] == "qualify"}
     failed = {k: failed_reads(q[k]) for k in q}
     correct = table[ec.L2_QUALIFIED][QUALIFIED]
+    not_proven = [k for k in keys if call[k] == OPEN_NOT_PROVEN]                 # C19(e)
 
     def group(name, members):
         members = list(members)
@@ -205,6 +210,9 @@ def score_qualify(keys, labels, results) -> dict:
                 "unsure": table[ec.L2_UNSURE][QUALIFIED]},
         "qg2": {"correct": correct, "n": sum(table[ec.L2_QUALIFIED].values())},
         "qg4": sum(call[k] == QUALIFIED and bool(failed[k]) for k in q),
+        "open_not_proven": {"n": len(not_proven), "truth": {v: table[v][OPEN_NOT_PROVEN] for v in L2_VALUES},
+                            "not_qualified_by_reason": dict(Counter(
+                                labels[k][REASON] for k in not_proven if truth[k] == ec.L2_NOT_QUALIFIED))},
         "undecided": {t: sum(q[k]["unsure_test"] == t for k in q) for t in lead_state.QUALIFY_TESTS},
         "lost": {"n": len(lost), "intake": sum(where[k] == "intake_skip" for k in lost)},
         "reason_agreement": {"n": len(both), "agree": sum(_reason_code(results[k]) == labels[k][REASON] for k in both)},
@@ -219,16 +227,6 @@ def score_qualify(keys, labels, results) -> dict:
                  "unknown": sum(c is None for c in costs), "no_record": len(errors)},
         "models": dict(Counter(model_version(q[k]) for k in q)),
     }
-
-
-def gates(s: dict, evidence_failures: int) -> dict[str, str]:
-    """Q-G1 to Q-G4, on whole numbers and exact fractions."""
-    g1 = s["qg1"]
-    passed = {"Q-G1": g1["n"] > 0 and Fraction(g1["correct"], g1["n"]) >= QG1_MIN,
-              "Q-G2": s["qg2"]["correct"] >= QG2_MIN_CORRECT,
-              "Q-G3": evidence_failures == 0,
-              "Q-G4": s["qg4"] == 0}
-    return {g: "PASS" if ok else "FAIL" for g, ok in passed.items()}
 
 
 # --------------------------------------------------------------------------------------------------- inputs
@@ -270,8 +268,8 @@ def counted(counts, order):
     return "   ".join(f"{c} {counts[c]}" for c in names) or "none"
 
 
-def print_report(area_name, graph_run_id, s, g, evidence_failures, ws_lines):
-    g1, g2, cost = s["qg1"], s["qg2"], s["cost"]
+def print_report(area_name, graph_run_id, s, evidence_failures, ws_lines):
+    g1, g2, cost, onp = s["qg1"], s["qg2"], s["cost"], s["open_not_proven"]
     t, c = s["truth"], s["system"]
     print(f"area {area_name}   graph run {graph_run_id}")
     print("hashes: worksheet, sample.json and frame match the freeze file and sample.json")
@@ -279,10 +277,12 @@ def print_report(area_name, graph_run_id, s, g, evidence_failures, ws_lines):
         print(line)
     print(f"sample: {s['n']} leads   truth: " + "   ".join(f"{v} {t[v]}" for v in L2_VALUES))
     print(f"system: qualified {c[QUALIFIED]}   not_qualified {c[NOT_QUALIFIED]} (intake skips {s['intake_skips']})   "
-          f"needs_review {c[NEEDS_REVIEW]} (stage errors {s['stage_errors']})")
-    print("truth by system call" + "".join(f"{x:>15}" for x in SYSTEM))
+          f"needs_review {c[NEEDS_REVIEW]} (stage errors {s['stage_errors']})   open_not_proven {c[OPEN_NOT_PROVEN]}")
+    print("truth by system call" + "".join(f"{x:>17}" for x in SYSTEM))
     for v in L2_VALUES:
-        print(f"  {v:<18}" + "".join(f"{s['table'][v][x]:>15}" for x in SYSTEM))
+        print(f"  {v:<18}" + "".join(f"{s['table'][v][x]:>17}" for x in SYSTEM))
+    print(f"open_not_proven: leads {onp['n']}   truth " + "   ".join(f"{v} {onp['truth'][v]}" for v in L2_VALUES)
+          + "   not qualified by reason: " + counted(onp["not_qualified_by_reason"], lead_state.FAIL_CODES))
     print(f"Q-G1 precision of \"qualified\": {rate(g1['correct'], g1['n'])}   unsure truth rows excluded {g1['unsure']}")
     print(f"Q-G2 recall of \"qualified\": {rate(g2['correct'], g2['n'])}")
     print("unsure truth rows by system call: " + "   ".join(f"{x} {s['table'][ec.L2_UNSURE][x]}" for x in SYSTEM))
@@ -292,7 +292,7 @@ def print_report(area_name, graph_run_id, s, g, evidence_failures, ws_lines):
           f"by an intake skip {s['lost']['intake']}")
     print(f"reason-code agreement, truth and system both not qualified: {s['reason_agreement']['agree']} of "
           f"{s['reason_agreement']['n']}")
-    print(f"group{'leads':>34}   truth q/nq/unsure   system q/nq/review")
+    print(f"group{'leads':>34}   truth q/nq/unsure   system q/nq/review/open_not_proven")
     for x in s["groups"]:
         print(f"  {x['group']:<33}{x['n']:>4}   {tri(x['truth'], L2_VALUES):<17}   {tri(x['system'], SYSTEM)}")
     print("claims dropped: " + counted(s["dropped"], DROP_REASONS))
@@ -305,11 +305,12 @@ def print_report(area_name, graph_run_id, s, g, evidence_failures, ws_lines):
           f"with no cost record {cost['no_record']}")
     print("model versions returned: " + counted({**s["models"]}, sorted(m for m in s["models"] if m.startswith("claude-"))))
     print("gates:")
-    print(f"  Q-G1 {g['Q-G1']}   {g1['correct']} of {g1['n']}   (cut: observed >= 80%)")
-    print(f"  Q-G2 {g['Q-G2']}   {g2['correct']} of {g2['n']}   (cut: {QG2_MIN_CORRECT} or more)")
-    print(f"  Q-G3 {g['Q-G3']}   evidence failures {evidence_failures}")
-    print(f"  Q-G4 {g['Q-G4']}   qualified after a failed required read {s['qg4']}")
+    print(f"  Q-G1 {NOT_GATED}   {g1['correct']} of {g1['n']}")
+    print(f"  Q-G2 {NOT_GATED}   {g2['correct']} of {g2['n']}")
+    print(f"  Q-G3 {NOT_GATED}   evidence failures {evidence_failures}")
+    print(f"  Q-G4 {NOT_GATED}   qualified after a failed required read {s['qg4']}")
     print("  Q-G5 by test: eval/test_qualify_rules.py, eval/test_qualify_stage.py")
+    print(PHASE3_RECORDED)
 
 
 ROW_COLUMNS = ("lead_key", "truth", "truth_reason_code", "system", "from", "reason_code", "unsure_test",
@@ -323,7 +324,7 @@ def output_row(key, label, row):
     out = {"lead_key": key, "truth": label[L2], "truth_reason_code": label[REASON], "system": call, "from": where,
            **{name: "|".join(fixed(c, lead_state.INTAKE_REASONS) for c in intake.get(k) or [])
               for name, k in (("intake_reasons", "reasons"), ("flags", "flags"))}}
-    if call == NOT_QUALIFIED:
+    if call in (NOT_QUALIFIED, OPEN_NOT_PROVEN):
         out["reason_code"] = _reason_code(row)
     if where == "qualify":
         q, usd = row["qualify"], lead_cost(row["qualify"])
@@ -404,16 +405,13 @@ def score_run(a, folder):
         evidence_failures = e2e_db.qualify_evidence_check(conn, a.graph_run, quiet=True)
     finally:
         conn.close()
-    g = gates(s, evidence_failures)
     write_output(out_dir, keys, labels, results, {
-        **s, "area": a.area, "graph_run": a.graph_run, "gates": {**g, "Q-G5": "by test"},
+        **s, "area": a.area, "graph_run": a.graph_run, "gates": NOT_GATED,
         "evidence_failures": evidence_failures, "worksheet_sha256": fr["worksheet_sha256"],
         "sample_sha256": sample["sample_sha256"], "frame_sha256": e2e_db.frame_sha256(frame)})
-    print_report(a.area, a.graph_run, s, g, evidence_failures, ws_lines)
+    print_report(a.area, a.graph_run, s, evidence_failures, ws_lines)
     print(f"row-level output written: {s['n']} rows, summary.json")
-    failed = [x for x, v in g.items() if v != "PASS"]
-    print((f"RESULT FAIL: {', '.join(failed)}" if failed else "RESULT PASS: Q-G1 to Q-G4") + "   not computed: Q-G5 by test")
-    return EXIT_FAIL if failed else EXIT_PASS
+    return EXIT_PASS
 
 
 def main(argv=None) -> int:

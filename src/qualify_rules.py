@@ -1,4 +1,4 @@
-"""Phase 3 pure rules for qualify (protocol eval/E2E_PROTOCOL.md, Appendix C, clauses C2 to C9).
+"""Phase 3 pure rules for qualify (protocol eval/E2E_PROTOCOL.md, Appendix C, clauses C2 to C9, and C19 to C20).
 
 decide(lead, site, claims, read_date) turns the pages page_fetch read and the claims the model returned into one
 decision. No I/O, no network, no clock: the read date is passed in. The model only says what a quote is about; every
@@ -39,6 +39,10 @@ Rulings made after Appendix C was committed, each behind one name (they go into 
 Rulings 8, 11 to 17 and 20 look at the page around the match (_Quoted), so cutting the quote cannot hide the words beside it.
 "Right after" and "right beside" mean spaces only between the words, on the same line.
 
+Limit of C19, recorded and not tuned around: an announced closing that has not happened yet (a CLOSED claim with status
+future) is dropped for its status. C19(a) step 5 looks at claims dropped for wording or person only, so such a lead can still
+get open_not_proven.
+
 Word rules are applied as written: whole words, and no plural or spelling variant that a list does not hold.
 eval/test_qualify_rules.py lists the answers that still look wrong.
 """
@@ -47,7 +51,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 import source_match
@@ -189,6 +193,8 @@ class Decision:
     dropped: dict[str, int]       # drop reason -> count
     address_differs: bool | None
     read_failed: bool
+    dropped_claims: tuple[tuple[Claim, str], ...] = field(repr=False)      # each with its drop reason; never evidence
+    operating: str                # C19(a), one of lead_state.OPERATING_VALUES
 
 
 # ------------------------------------------------------------------------------------------- words and quotes
@@ -951,17 +957,34 @@ def _address_differs(lead, site):
     return not any(same_place(listed, p) for p in shown)
 
 
+def operating_value(test4: TestResult, dropped_claims: Sequence[tuple[Claim, str]], shop_page_read: bool,
+                    read_failed: bool) -> str:
+    """C19(a), the first that applies. test4: the result of C6. shop_page_read: a page that passes C2 was read.
+    read_failed: a required read or the model call failed."""
+    if test4.result == "fail":
+        return "closed"
+    if test4.result == "undecided" and test4.support:       # only a closing or moving statement holds test 4
+        return "unclear"
+    if test4.result == "pass":
+        return "confirmed_open"
+    if read_failed or not shop_page_read:
+        return "not_checked"
+    if any(c.type in ("MOVED", "CLOSED") and why in ("wording", "person") for c, why in dropped_claims):
+        return "unclear"
+    return "no_closing_signs"
+
+
 def decide(lead: LeadFacts, site: SiteRead, claims: Sequence[Claim] | None, read_date: _dt.date,
            model_failed: bool = False) -> Decision:
-    """C8 and C9. claims is None when the model gave no valid answer or was not called. That is a failed read only when
-    there was a page to give it."""
+    """C8, C9 and C19(b). claims is None when the model gave no valid answer or was not called. That is a failed read only
+    when there was a page to give it."""
     pages = {p.page_id: p for p in site.pages}
     read = [p for p in site.pages if was_read(p)]
-    checked, dropped = [], Counter()
+    checked, dropped = [], []
     for claim in claims or ():
         c = check_claim(claim, pages, lead, read_date)
         if isinstance(c, str):
-            dropped[c] += 1
+            dropped.append((claim, c))
         else:
             checked.append(c)
     differs = _address_differs(lead, site)
@@ -975,14 +998,18 @@ def decide(lead: LeadFacts, site: SiteRead, claims: Sequence[Claim] | None, read
     }
     failed = [t for t in QUALIFY_TESTS if tests[t].result == "fail"]
     undecided = [t for t in QUALIFY_TESTS if tests[t].result == "undecided"]
-    decision, reason, unsure_test = "qualified", None, None
+    operating = operating_value(tests["operating"], dropped, any(page_matches_lead(p, lead) for p in read), read_failed)
+    decision, reason, unsure_test = "unsure", "UNSURE", "operating"
     if failed:
-        decision, reason = "not_qualified", FAIL_REASONS[failed[0]]
-    elif undecided:
-        decision, reason, unsure_test = "unsure", "UNSURE", undecided[0]
-    elif read_failed:
-        decision, reason, unsure_test = "unsure", "UNSURE", "operating"
+        decision, reason, unsure_test = "not_qualified", FAIL_REASONS[failed[0]], None
+    elif undecided and undecided[0] != "operating":         # test 1, 2 or 3
+        unsure_test = undecided[0]
+    elif operating == "confirmed_open" and not read_failed:
+        decision, reason, unsure_test = "qualified", None, None
+    elif operating == "no_closing_signs":
+        decision, reason, unsure_test = "open_not_proven", "OPEN_NOT_PROVEN", None
     result = {"decision": decision, "reason_code": reason, "unsure_test": unsure_test,
               "evidence": [_entry(t, c, pages) for t in QUALIFY_TESTS for c in tests[t].support]}
     validate_qualify(result)
-    return Decision(result, tests, dict(dropped), differs, read_failed)
+    counts = dict(Counter(why for _, why in dropped))
+    return Decision(result, tests, counts, differs, read_failed, tuple(dropped), operating)

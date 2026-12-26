@@ -199,6 +199,7 @@ def to_result(d: Decision, site: SiteRead, answer: ModelAnswer, lead: LeadFacts)
     u = answer.usage
     return {**d.result,
             "tests": {t: {"result": d.tests[t].result, "note": d.tests[t].note} for t in QUALIFY_TESTS},
+            "operating": d.operating,
             "site": site.site, "reads": [_page_record(p, lead) for p in site.pages], "chars_cut": site.chars_cut,
             "read_failed": d.read_failed, "model_error": answer.error,
             "usage": {"model": u.model, "input_tokens": u.input_tokens, "output_tokens": u.output_tokens, "usd": u.usd,
