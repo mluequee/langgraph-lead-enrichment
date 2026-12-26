@@ -16,7 +16,11 @@ Live call:
     stop Get Persons at its next step boundary (a request already in flight still finishes, and is paid);
   * Gemini stays off: this module never touches graph.GEMINI_ENABLED or gemini_path.allow_gemini;
   * console guard: on the first live call the StreamHandlers on the `graph` logger (it prints business names at
-    INFO) are removed, and the root debug log is moved into data/e2e/logs/ with run.redirect_debug_log.
+    INFO) are removed, the root debug log is moved into data/e2e/logs/ with run.redirect_debug_log, and run.guard_log
+    keeps Brave text out of it.
+
+No Brave title or description leaves this module (protocol C24): a name found through Brave carries its URL and
+retrieval date and no source_text, and an error of Get Persons is passed on as its type name only.
 """
 import datetime
 import json
@@ -113,20 +117,16 @@ def _parse_candidates(raw):
     return parsed if isinstance(parsed, list) else None
 
 
-def map_output(res: dict, source_block_for_url=None, today=None) -> dict:
-    """Get Persons final state -> OwnerOutput.
-
-    source_block_for_url(url, combined_text) is graph._source_block_for_url (passed in so this function needs no
-    graph import). Fields not copied (search_results, combined_source_text, about_page_text, the cost object) are
-    dropped."""
+def map_output(res: dict, today=None) -> dict:
+    """Get Persons final state -> OwnerOutput. Fields not copied (search_results, combined_source_text, why_this_person,
+    about_page_text, the cost object) are dropped."""
     first, last = res.get("decision_maker_first_name"), res.get("decision_maker_last_name")
     named = bool(first or last)
     src = res.get("evidence_source")
     source_text = None
-    if named and src == "brave_search" and source_block_for_url is not None:
-        source_text = source_block_for_url(res.get("evidence_url") or "", res.get("combined_source_text") or "") or None
-    elif named and src == "about_page":
+    if named and src == "about_page":
         source_text = _about_excerpt(res.get("about_page_text"), first, last)
+    # brave_search: None. The source block is a Brave title and description, which are not stored (C24).
     # gemini_grounding: source text is an open item for phases 4 and 7 (left None).
     gemini = res.get("gemini") or {}
     out = {
@@ -165,15 +165,22 @@ class StubRunner:
 
 
 def guard_console(log_path=DEFAULT_LOG_PATH):
-    """Remove console handlers from the `graph` logger and move the root debug log to log_path. Safe to repeat.
+    """Remove console handlers from the `graph` logger, move the root debug log to log_path and keep Brave text out of it
+    (run.guard_log). Safe to repeat.
     A FileHandler is a StreamHandler subclass: only plain console handlers are removed here."""
     import run
     gl = logging.getLogger("graph")
     for h in list(gl.handlers):
         if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
             gl.removeHandler(h)
+    run.guard_log()
     os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
     return run.redirect_debug_log(log_path)
+
+
+class GetPersonsError(Exception):
+    """An error raised by Get Persons. Its message is the original type name: the original text could repeat Brave text,
+    and the lead graph stores both the message and the exception in its checkpoint."""
 
 
 class LiveRunner:
@@ -192,16 +199,18 @@ class LiveRunner:
             self._graph = graph
             if self._gp is None:
                 self._gp = graph.graph.compile(checkpointer=False)
-        return self._graph
 
     async def __call__(self, state):
-        graph = self._ensure()
+        self._ensure()
         # durability is passed explicitly: otherwise the inner graph inherits the lead graph's durability="sync" from
         # the run config and, having no checkpointer, waits on a checkpoint save that never started (langgraph
         # 1.2.10, pregel/main.py:2603 and 3462: AttributeError '_put_checkpoint_fut'). With no checkpointer the
         # value changes nothing else.
-        res = await self._gp.ainvoke(gp_input(state), durability="async")
-        return map_output(res, graph._source_block_for_url, self.today)
+        try:
+            res = await self._gp.ainvoke(gp_input(state), durability="async")
+            return map_output(res, self.today)
+        except Exception as e:                 # a node timeout is a cancellation, not an Exception: it passes through
+            raise GetPersonsError(type(e).__name__) from None
 
 
 def runner_for_mode(mode):

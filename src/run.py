@@ -12,12 +12,15 @@ import csv
 import logging
 import os
 import pathlib
+import re
 import sqlite3
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import paths
+paths.disable_tracing()   # before the keys: a key file must not turn it on
 paths.load_env()   # API keys from .env (or $LANGGRAPH_ENV_FILE) before graph builds its clients
 
 import export
@@ -54,6 +57,35 @@ def gemini_error_rate(results):
     st = [((r or {}).get("gemini") or {}).get("status") for r in results]
     ok, err = st.count("ok"), st.count("error")
     return ok, err, (err / (ok + err) if ok + err else 0.0)
+
+_FAILED_CALL = re.compile(r"((?:(?:Haiku|About-page) extraction|Sonnet verification|Sonnet JSON parse) failed): .*", re.DOTALL)
+
+
+def _error_label(error):
+    """The type of a failed model call plus one code of ours, if there is one: CREDIT when its text says the credit
+    balance is too low, else HTTP_<status>. The text itself is matched and never kept."""
+    label, status = type(error).__name__, getattr(error, "status_code", None)
+    if "credit balance is too low" in str(error).lower():
+        return f"{label} CREDIT"
+    return f"{label} HTTP_{status}" if type(status) is int else label
+
+
+def _cut_model_error(record):
+    """Logging filter: a failed model call is logged as its _error_label (its text can repeat the prompt or the answer).
+    graph.py logs these lines inside its except blocks, so the exception is the one being handled."""
+    m = _FAILED_CALL.fullmatch(record.getMessage())
+    if m:
+        error = sys.exc_info()[1]
+        record.msg, record.args = m.group(1) + (f": {_error_label(error)}" if error else ""), None
+    return True
+
+
+def guard_log():
+    """No Brave title or description in the pipeline's log (protocol C24): graph.py logs the snippet the model copied
+    at DEBUG and the text of a model error at ERROR, and it may not be edited. Safe to call twice."""
+    logger.setLevel(logging.INFO)
+    logger.addFilter(_cut_model_error)
+
 
 def redirect_debug_log(log_path):
     """Point the pipeline's debug log at log_path (stage F).
@@ -114,6 +146,7 @@ def process_leads_batch(workers: int = DEFAULT_WORKERS, data_dir=None):
     The comparison against the n8n baseline lives in eval/compare_n8n.py (it reads leads.db afterwards).
     data_dir (stage F): read and write everything in that folder; None keeps the repo-root files."""
     p = paths.data_paths(data_dir)
+    guard_log()
     if data_dir is not None:
         redirect_debug_log(p["log"])        # before anything logs, so no names reach the repo-root log
     db = LeadDatabase(p["db"])
@@ -162,11 +195,11 @@ def process_leads_batch(workers: int = DEFAULT_WORKERS, data_dir=None):
                 logger.info(f"  Cost: {cost.total_tokens} tokens, {cost.brave_calls} Brave calls, est. ${cost.estimated_cost_usd():.4f}")
 
         except Exception as e:
-            logger.error(f"✗ Error processing {lead.business_name}: {e}")
+            logger.error(f"✗ Error processing {lead.business_name}: {type(e).__name__}")   # type only (C24)
             langgraph_errors += 1
             try:     # a crashed lead is an error row, not a missing one, so the export shows it
                 db.write_result(lead.id, {"status": "error",
-                                          "error_detail": f"graph crashed: {type(e).__name__}: {e}"[:300]})
+                                          "error_detail": f"graph crashed: {type(e).__name__}"})
             except Exception as db_err:
                 logger.error(f"Could not record the crash for {lead.business_name}: {db_err}")
 

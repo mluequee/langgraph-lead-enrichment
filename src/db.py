@@ -83,7 +83,7 @@ class LeadDatabase:
             result.get('facebook'),
             result.get('linkedin'),
             result.get('confidence'),
-            result.get('why_this_person'),
+            None,       # why_this_person: model text that can quote Brave (protocol C24); the column stays, empty
             result.get('about_page_text', ''),
             result.get('goes_by_name'),
             result.get('evidence_url'),

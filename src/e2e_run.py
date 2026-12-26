@@ -56,6 +56,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:                   # run as a script from the repo root
     sys.path.insert(0, HERE)
 
+import paths               # noqa: E402
+paths.disable_tracing()                    # before anything loads the keys or imports graph (protocol C24)
 import e2e_db              # noqa: E402
 import lead_graph          # noqa: E402
 import lead_state          # noqa: E402

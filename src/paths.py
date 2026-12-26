@@ -8,6 +8,19 @@ EXPORT_PATH = os.path.join(ROOT, "enriched_leads.csv")
 BATCH_STATS_PATH = os.path.join(ROOT, "batch_stats.csv")
 
 
+TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")
+
+
+def disable_tracing():
+    """Turn LangSmith tracing off for this process: a trace would store prompts, and so Brave text, elsewhere (C24).
+
+    The entry points call it before the keys are loaded and before graph is imported: load_env never overwrites a
+    variable that is set, and langsmith remembers the first value it reads. Environment variables and not
+    tracing_context, because run.py works in threads that do not inherit the context."""
+    for name in TRACING_SWITCHES:
+        os.environ[name] = "false"
+
+
 def load_env(root=ROOT):
     """Load API keys into the environment before anything reads them. Returns the file used, or None.
 

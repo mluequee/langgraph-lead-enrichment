@@ -32,6 +32,8 @@ EVAL = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(EVAL)
 sys.path.insert(0, EVAL)
 sys.path.insert(0, os.path.join(ROOT, "src"))
+import paths                                              # noqa: E402
+paths.disable_tracing()                                   # before graph is imported (it loads the keys)
 from scoring import judge, summarize, fmt, norm_tokens  # noqa: E402
 import intake                                             # noqa: E402
 import c2_report                                          # noqa: E402
@@ -53,7 +55,13 @@ FIELDS = ["id", "business_name", "subset", "first", "last", "confidence",
           "gemini_first", "gemini_last", "gemini_grade", "gemini_status", "gemini_error", "gemini_seconds",
           "gemini_cost_usd", "gemini_attempts", "gemini_searches",
           # recording only: Brave searches, 429s, retries that recovered, searches that errored
-          "brave_calls", "brave_429", "brave_429_recovered", "brave_search_errors"]
+          "brave_calls", "brave_429", "brave_429_recovered", "brave_search_errors",
+          "retrieved_at"]                                 # the run date (protocol C24: evidence keeps URL and date)
+
+
+def known_confidence(value):
+    """Sonnet's confidence as stored: graph.py passes on whatever it answered, which could be text from Brave (C24)."""
+    return value if value in ("high", "medium", "low") else "invalid"
 
 
 def key(name):
@@ -116,6 +124,7 @@ def run_pipeline(rows, verbose, workers=4, use_gemini=True):
     graph.GEMINI_ENABLED = use_gemini
     graph.gemini_path.allow_gemini(use_gemini)   # real calls only when the caller passed --gemini and confirmed
     graph.gemini_path.reset()      # a 402 disables Gemini for this run only
+    run_mod.guard_log()            # no Brave text in the log, --verbose included (protocol C24)
     if not verbose:
         logging.getLogger("graph").setLevel(logging.WARNING)
         logging.getLogger("__main__").setLevel(logging.WARNING)
@@ -130,11 +139,12 @@ def run_pipeline(rows, verbose, workers=4, use_gemini=True):
     found = [(r, l) for r, l in found if l is not None]
 
     lock, done = threading.Lock(), [0]
+    run_date = datetime.now().date().isoformat()
 
     def one(item):
         row, lead = item
         rec = {"id": row["id"], "business_name": row["business_name"], "subset": row["subset"],
-               "truth": truth_text(row), "error": ""}
+               "truth": truth_text(row), "error": "", "retrieved_at": run_date}
         t0 = time.time()
         try:
             res = graph.app.invoke(run_mod.lead_to_input(lead))
@@ -142,8 +152,8 @@ def run_pipeline(rows, verbose, workers=4, use_gemini=True):
             rec.update(first=res.get("decision_maker_first_name") or "",    # None (nothing found) -> empty cell
                        last=res.get("decision_maker_last_name") or "",
                        confidence=res.get("confidence", ""),
-                       verified_confidence=res.get("verified_confidence", ""),
-                       why_this_person=(res.get("why_this_person") or "")[:300],
+                       verified_confidence=known_confidence(res.get("verified_confidence")),
+                       why_this_person="",                # model text that can quote Brave: not stored (protocol C24)
                        cost_usd=round((cost.estimated_cost_usd() if cost else 0.0)
                                       + ((res.get("gemini") or {}).get("cost_usd") or 0.0), 4),
                        status=res.get("status") or "ok")
@@ -168,7 +178,7 @@ def run_pipeline(rows, verbose, workers=4, use_gemini=True):
                 rec["grade"] = judge(rec["first"], rec["last"], row)
         except Exception as e:                            # the eval must finish even if a lead fails
             rec.update(first="", last="", confidence="", verified_confidence="",
-                       why_this_person="", cost_usd=0.0, grade="error", error=str(e)[:300], status="error",
+                       why_this_person="", cost_usd=0.0, grade="error", error=type(e).__name__, status="error",
                        brave_grade="error", gemini_grade="error")
         rec["seconds"] = round(time.time() - t0, 1)
         with lock:

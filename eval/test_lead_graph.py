@@ -427,12 +427,12 @@ gp_named = {"decision_maker_first_name": OWNER_FIRST, "decision_maker_last_name"
             "gemini": {"status": "off", "error": None}, "linkedin": None, "instagram": "https://instagram.test/z",
             "tiktok": None, "facebook": None, "cost": c, "search_results": [{"url": "x"}],
             "combined_source_text": "[1] block\nURL: " + BBB, "about_page_text": "long page"}
-out = owner_node.map_output(gp_named, lambda url, text: f"block for {url}", TODAY)
+out = owner_node.map_output(gp_named, TODAY)
 check("output: names, title, delivered confidence, evidence copied",
       (out["first"], out["last"], out["title"], out["confidence"], out["evidence_url"], out["source_tier"],
        out["evidence_source"]) == (OWNER_FIRST, OWNER_LAST, "Owner", "high", BBB, "primary", "brave_search"))
-check("output: Brave path source_text comes from the source block for the evidence URL",
-      out["source_text"] == f"block for {BBB}" and out["retrieved_at"] == "2026-12-10")
+check("output: Brave path keeps the URL and the retrieval date and stores no source_text (C24)",
+      out["source_text"] is None and out["evidence_url"] == BBB and out["retrieved_at"] == "2026-12-10")
 check("output: review candidates parsed from JSON; socials and Gemini status copied",
       out["review_candidates"] == [{"first": "A", "last": "B"}] and out["socials"]["instagram"] == "https://instagram.test/z"
       and out["gemini_status"] == "off" and out["reconcile_case"] == "gemini_off")
@@ -444,18 +444,18 @@ check("output: keys are exactly OwnerOutput; large fields and the cost object dr
       and BIZ not in json.dumps(out["cost"]))
 check("output: plain JSON", json.loads(json.dumps(out)) == out)
 blank = owner_node.map_output({**gp_named, "decision_maker_first_name": None, "decision_maker_last_name": None,
-                               "review_candidates": None}, lambda u, t: "never", TODAY)
+                               "review_candidates": None}, TODAY)
 check("output: a blank has confidence None and source_text None", blank["confidence"] is None
       and blank["source_text"] is None and blank["first"] is None and blank["review_candidates"] is None)
 check("output: unparseable review candidates become None",
-      owner_node.map_output({**gp_named, "review_candidates": "{not json"}, None, TODAY)["review_candidates"] is None)
+      owner_node.map_output({**gp_named, "review_candidates": "{not json"}, TODAY)["review_candidates"] is None)
 about_out = owner_node.map_output({**gp_named, "evidence_source": "about_page", "about_page_text": "x" * 1000 + ABOUT_HTML},
-                                  None, TODAY)
+                                  TODAY)
 check("output: About path source_text is an excerpt of the About text around the name",
       about_out["source_text"] is not None and OWNER_LAST in about_out["source_text"]
       and len(about_out["source_text"]) <= owner_node.ABOUT_EXCERPT_CHARS)
 check("output: Gemini path source_text is left None (open item)",
-      owner_node.map_output({**gp_named, "evidence_source": "gemini_grounding"}, lambda u, t: "x", TODAY)["source_text"] is None)
+      owner_node.map_output({**gp_named, "evidence_source": "gemini_grounding"}, TODAY)["source_text"] is None)
 res = run_one(CountingStub(gp_status="error"))
 check("output: Get Persons status error -> OWNER_GP_ERROR, route needs_review, status needs_review",
       res["reason_codes"] == ["OWNER_GP_ERROR"] and res["route"] == "needs_review" and res["status"] == "needs_review"
@@ -470,15 +470,15 @@ for case in ("brave", "about", "blank"):
     try:
         runner = owner_node.LiveRunner(log_path=log_path, today=TODAY)
         wrapped = arun(runner(lead_c))
-        direct = owner_node.map_output(fg.app.invoke(run.lead_to_input(owner_node.lead_from_state(lead_c))),
-                                       fg._source_block_for_url, TODAY)
+        direct = owner_node.map_output(fg.app.invoke(run.lead_to_input(owner_node.lead_from_state(lead_c))), TODAY)
     finally:
         restore()
     check(f"real nodes ({case}): wrapper result equals graph.app.invoke on the same fixture", wrapped == direct)
     if case == "brave":
-        check("real nodes (brave): name delivered with the BBB source block as source_text",
+        check("real nodes (brave): name delivered with its URL and date and no source_text (C24)",
               (wrapped["first"], wrapped["last"], wrapped["confidence"]) == (OWNER_FIRST, OWNER_LAST, "high")
-              and wrapped["source_text"] and "Jane Rivera" in wrapped["source_text"] and wrapped["gp_status"] == "ok")
+              and wrapped["source_text"] is None and (wrapped["evidence_url"], wrapped["retrieved_at"], wrapped["gp_status"])
+              == (BBB, "2026-12-10", "ok"))
     elif case == "about":
         check("real nodes (about): name delivered from the About page with an excerpt as source_text",
               wrapped["first"] == OWNER_FIRST and wrapped["evidence_source"] == "about_page"
@@ -507,6 +507,17 @@ check("timeout: owner 'timeout', contact 'skipped', score_route and crm_sync sti
 check("timeout: one error entry of type NodeTimeoutError; owner output not set",
       [(e["node"], e["kind"], e["type"]) for e in res["errors"]] == [("owner", "timeout", "NodeTimeoutError")]
       and res["owner"] is None)
+
+
+
+class SlowGetPersons:
+    async def ainvoke(self, *a, **k):
+        await asyncio.sleep(3.0)
+
+
+res = run_one(owner_node.LiveRunner(gp=SlowGetPersons(), log_path=log_path), timeouts={"owner": 0.2})
+check("timeout: the live runner's error wrapper lets a node timeout through (NODE_TIMEOUT:owner, not GetPersonsError)",
+      res["reason_codes"] == ["NODE_TIMEOUT:owner"] and [e["type"] for e in res["errors"]] == ["NodeTimeoutError"])
 
 # ---- 9. error handler --------------------------------------------------------------------------------------
 res = run_one(CountingStub(boom=RuntimeError("owner broke")))
