@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run.
 
 ---
 
@@ -598,10 +598,72 @@ One informational Charlotte run is allowed, with Marvin's separate approval and 
 
 No Brave title or description is stored until Brave's terms are settled in writing. Owner evidence keeps the URL and the retrieval date. How the section 6 field evidence check treats an owner name with no stored source text is fixed by dated amendment before the `e2e-sealed-run` tag.
 
+## Amendment 2026-12-26: Appendix D. Contact (phase 4)
+
+Disclosure. This appendix was written after the phase 3 results were seen, before any email label was entered and before any contact code was written or run. Known when the gate was set (counts made 2026-12-26, no model call, no search call): how many of the Charlotte 55 have a readable website; that of the 44 shops with a saved Overture match (32) or only candidate records still to be confirmed (12), 28 carry an address in Overture's email field, 23 of them at webmail providers. No address was compared with a label, and no address on a shop's page was looked at or counted. Qualify's failures stand and are stated with any result that depends on qualify: Q-G1 FAIL, Q-G2 FAIL (C23).
+
+In this appendix D1 to D12 are its own clauses. The decisions of section 14 have the same letters and are cited as "decision D1" and so on.
+
+D1. Input. The Charlotte 55, one lead per row of the hand list. For the 45 shops matched to an Overture record (section 2.3) the lead holds that record's fields; for the other 10 it holds the hand list's fields. The record of 13 of the 45 was confirmed by hand but its id was not saved; Marvin confirms those 13 on a separate sheet before the label sheet is final. A shop whose record is not confirmed takes the hand list's fields. Qualify is bypassed (C23). The website a lead holds is called its website on file.
+
+D2. Sources, in this order.
+(a) The shop's own website: the site, pages, robots.txt rules and limits of C1. An address counts only from a page that passes C2.
+(b) The email field of the lead's Overture record.
+Not used: Hunter's domain search (it can return guessed addresses, and on the count it newly reaches 4 of the 55); Facebook, whose terms require written permission for automated collection; Instagram, booking platforms, review sites and every other site C1 does not read; Google; Brave.
+
+D3. Storage. From a shop's site: the address, page URL, retrieval date and a short excerpt that holds the address. From Overture: the address with its release, license and source text, like every other Overture field. From Hunter: the verifier's status, its check fields and the date, never a new address. Everything goes to git-ignored files only. The terms of each shop's own site are not checked; this is a limit.
+
+D4. Extraction and free checks. No model is used. Addresses are read from visible text, `mailto:` links and structured data. An address that a site hides from automated readers is not decoded; it is counted. No address is ever built from a name or a pattern. Then, in order:
+(a) dropped: bad syntax, a placeholder, an address of a web designer or platform, or a domain with no mail server;
+(b) held for review: a domain that is neither the shop's own website domain nor a webmail provider.
+If the mail-server lookup itself fails, the address is held for review, not dropped.
+
+D5. Delivery. At most one address is delivered per shop. An address from source (a) goes before one from source (b). Within the site, an owner-tagged address goes first, then one at the shop's own domain, then the first in reading order. The others are stored as alternates and not scored. When the site and Overture give different addresses, the site's is delivered and the lead is marked as a conflict. An address that is dropped, held for review or withheld (D7) is not delivered.
+
+D6. Tag. An address is tagged owner when the owner name held by the lead is in the address, or stands beside it on the page. Every other address is tagged shop, including info@ and booking@ addresses. On the dev set the owner name comes from the saved Get Persons run of 2026-10-07, which covers 44 of the 55; a shop with no saved name can only be tagged shop. The hand-verified owner names are never an input.
+
+D7. Verifier. Hunter's email verifier is called once per address that would be delivered. An address is webmail when Hunter's status is `webmail`, when its webmail field is true, or when its domain is on the fixed webmail list committed with the code.
+
+| Address | Hunter's answer | Result |
+|---|---|---|
+| Not webmail | `valid` | delivered, passes the verifier |
+| Webmail | `valid`, mailbox check passed and not blocked | delivered, passes the verifier |
+| Webmail | `webmail`, mailbox check passed and not blocked | delivered, passes the verifier |
+| Webmail | `valid` or `webmail`, and the mailbox check failed, was blocked, or is missing from the answer | delivered, does not pass |
+| Any | `accept_all` or `unknown`, a status not in this table, or no answer | delivered, does not pass |
+| Any | `invalid` or `disposable` | withheld, with the reason stored |
+
+Mailbox check passed means `smtp_check` is true; not blocked means `block` is false. Hunter's pages do not agree on whether a working webmail address comes back as `valid` or as `webmail`, so the rule covers both. One test call on an address Marvin owns records which it is. Whatever it returns, this table does not change.
+
+D8. Email-ready. A delivered address is email-ready only when all of these hold: its evidence passes the section 6 field evidence check; the lead has no conflict (D5); it passes the verifier (D7), checked within the last 30 days; and the page it came from carries no notice that its addresses may not be shared or collected. Email-ready describes the address, not the lead's route. Appendix E sets the route, and an unsure lead still goes to needs_review (C10).
+
+D9. Labels and what "correct" means. This is fixed before labeling.
+(a) Each shop gets one outcome: email found (every published address, up to three with a tag, a place and a link, any more listed), none public, or not determined. Only an address Marvin can see published by the business or its owner on the day of the check counts.
+(b) A delivered address is correct only if it equals an address labeled for that shop (section 6 match rule: lowercase, trimmed).
+(c) On a shop labeled email found, any other delivered address is wrong. On a shop labeled none public, any delivered address is wrong.
+(d) A shop labeled not determined is left out of precision, coverage and correct blanks. Its count, and how many of those shops got an address, are reported on their own line.
+(e) A blank on none public is a correct blank. A blank on email found is a miss.
+(f) Precision = correct / (correct + wrong). It is reported for all delivered addresses, for email-ready ones, and by source: site only, both sources with the same address, and Overture only. Overture only has its own line because a real address that Marvin could not find published counts as wrong there. That is a limit of the label, is stated beside the number, and is not corrected afterwards.
+(g) None public is allowed when Instagram could not be opened, if the website on file, Facebook and the listings were checked. The sheet records it and the scorer counts those shops.
+
+D10. Blind labeling. The label sheet and its instructions show the shop's name, address, phone and website on file, and nothing else. They hold no address from any source, no earlier pipeline's address, no system output, and no sign that one exists for a shop. The 13 record confirmations are on a separate sheet with no email field. Both sheets are frozen by hash before any contact code is run on the 55, and the scorer refuses other hashes. Limit: 15 of the 55 shops hold an address found and mailed by the old n8n pipeline, so for them the labeler is not fully blind. They are scored with the rest and also reported apart.
+
+D11. Dev gate (Charlotte; never applied to Nashville).
+D-G1: precision of delivered addresses >= 90% observed, with at least 10 delivered on shops that are not "not determined". Fewer than 10 is a fail.
+D-G2: of the shops whose label places an address on a website on file that C1 allows to be read, at least 50% have a correct address delivered from the site.
+D-G3: 0 evidence failures.
+D-G4: 0 addresses called email-ready that break D8.
+D-G5: every planted fixture case passes offline.
+Wilson 95% intervals are reported. Reported and not gated: coverage over shops labeled email found, correct blanks, tag agreement, verifier statuses, addresses held, dropped and withheld by reason, hidden addresses, and precision by source.
+Limit known before the run: on the 2026-12-26 count at most 17 of the 55 shops can be read from their own site (29 have one, 20 are readable, 17 of those show the shop). Marvin may find addresses on sites the system cannot read, and those shops count in D-G2. D-G2 may therefore fail whatever the code does. It is recorded as measured, and neither the gate nor the count is changed afterwards.
+Overture rule: after the run, if precision of the Overture-only addresses is below 80%, or fewer than 5 of them could be scored, later runs hold such addresses for review and do not deliver them. The recorded result stands.
+
+D12. One run and its cost. Order: this appendix committed; both sheets filled and frozen; the scorer committed; one dev run; one scoring; recorded as measured. The section 10 rule of one resume applies. Cap: $0 and 40 Hunter credits, the test call included. If Hunter's free plan does not allow the verifier through its API, the run stops and Marvin decides. No rule or number here changes to pass a gate. For Nashville, D2 to D9 apply as frozen at the section 9 tag; D9(d) does not change section 7, where a not determined shop stays in N and cannot be a success.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
-- **D. Contact (phase 4):** source order, free checks, verifier mapping, owner vs shop tagging, dev gate.
+- **D. Contact (phase 4):** see the amendment of 2026-12-26.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
