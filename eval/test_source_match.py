@@ -173,6 +173,12 @@ P = sm.parse_street
 check("B4: no part begins with a number -> first part, empty number",
       P("Example Plaza, Example Ave") == {"venue": "", "street": "Example Plaza", "number": ""})
 check("B4: '100A Example Ave' number is the leading digit run", P("100A Example Ave")["number"] == "100")
+check("C20(b): '650-A' is read as 650, like '650A'",
+      P("Example Plaza, 650-A Example Ave") == {"venue": "Example Plaza", "street": "650-A Example Ave", "number": "650"}
+      and P("650-a Example Ave")["number"] == P("650A Example Ave")["number"] == "650")
+check("C20(b): one letter only, and a range of numbers is read as before",
+      P("650-AB Example Ave")["number"] == "" and P("650- Example Ave")["number"] == ""
+      and P("100-102B Example Ave")["number"] == "100")
 check("B4: bare ZIP part is not a street line", P("Example Plaza, 28299")["street"] == "Example Plaza")
 check("B4: empty freeform", P("") == {"venue": "", "street": "", "number": ""} and P(None)["street"] == "")
 check("B4: two venue parts kept together",
@@ -180,6 +186,8 @@ check("B4: two venue parts kept together",
                                                          "street": "100 Example Ave", "number": "100"})
 K = sm.addr_key
 check("B5: key leaves out the house number", K("100 Example Ave", "28299") == K("104 Example Ave", "28299"))
+check("C20(b): the key of '650-A' is the key of '650'",
+      K("650-A Example Ave", "28299") == K("650 Example Ave", "28299") == "example ave|28299")
 check("B5: suffix standardized", K("100 Example Avenue", "28299") == K("100 Example Ave.", "28299") == "example ave|28299")
 check("B5: direction standardized, unit and suite dropped",
       K("100 N. Example Street, Suite 4", "28299-1234") == K("100 North Example St #4", "28299")

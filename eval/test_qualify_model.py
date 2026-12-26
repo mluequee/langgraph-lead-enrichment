@@ -421,6 +421,8 @@ RULES = {   # what the task of 2026-12-23 asks the instructions to say -> words 
     "c one continuous stretch": ("one continuous stretch", "whole sentence", "never a single word", "neighboring lines",
                                  "nothing skipped"),
     "d post, move and address quotes": ("includes the date", "one post", "the new address", "house number"),
+    "d2 own space: house number or cross streets (C20)": (
+        "the quote includes the house number, or the cross streets when the page gives no house number",),
     "e one claim per location": ("one claim for each location",),
     "f one claim per named barber": ("one claim for each named barber", "copied exactly from the quote",
                                      "never for the shop itself", "about one person"),
@@ -437,6 +439,10 @@ check("instructions: they define nothing that qualify_rules does not hold",
       <= {*qualify_rules.CLAIM_TYPES, *qualify_rules.CLAIM_STATUS})
 check("instructions: no word about qualifying, a lead, a flag, a label or a listed address",
       not any(w in LOW for w in ("qualif", "lead", "flag", "label", "listed", "stored", "duplicate")))
+check("instructions: only OWN_SPACE speaks of cross streets, a LOCATION still needs the house number",
+      "cross streets" in LOW.split("- own_space: ")[1].split("- salon_suite: ")[0] and LOW.count("cross streets") == 1
+      and "address with the house number" in LOW.split("- location: ")[1].split("- location_count: ")[0])
+check("instructions: the changed text has its own version", qualify_model.PROMPT_VERSION == "qualify-2")
 check("instructions: barbershop is one word", "barber" + " shop" not in LOW)
 
 # ================================================================================ stub mode

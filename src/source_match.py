@@ -167,10 +167,11 @@ def compare_names(a, b):
 
 # ------------------------------------------------------------------ addresses (B4, B5)
 
-# A comma part "begins with a house number" when it starts with digits (optionally one letter, or a range such as
-# 100-102) followed by whitespace and more text. A part that is only digits (a bare ZIP) is not a street line.
-_HOUSE_RE = re.compile(r"\s*\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+\S")
-_LEADING_NUMBER_RE = re.compile(r"^\s*\d+[A-Za-z]?(?:-\d+[A-Za-z]?)?\s+")
+# A comma part "begins with a house number" when it starts with digits (optionally one letter, a range such as
+# 100-102, or a hyphen and one letter: C20(b)) followed by whitespace and more text. A part that is only digits (a
+# bare ZIP) is not a street line.
+_HOUSE_RE = re.compile(r"\s*\d+[A-Za-z]?(?:-(?:\d+[A-Za-z]?|[A-Za-z]))?\s+\S")
+_LEADING_NUMBER_RE = re.compile(r"^\s*\d+[A-Za-z]?(?:-(?:\d+[A-Za-z]?|[A-Za-z]))?\s+")
 
 # USPS Publication 28, appendix C1 (street suffixes) and C2/B (directionals): common forms only.
 STREET_SUFFIXES = {

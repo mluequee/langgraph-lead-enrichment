@@ -36,7 +36,7 @@ EFFORT = "medium"
 MAX_OUTPUT_TOKENS = 4096
 MODEL_TIMEOUT_S = 100.0           # per network step (connect, send, wait for the answer), not for the whole call
 USD_PER_M_INPUT, USD_PER_M_OUTPUT = 2.0, 10.0
-PROMPT_VERSION = "qualify-1"
+PROMPT_VERSION = "qualify-2"
 ACCOUNT = "account"               # the error code of a refused account
 
 
@@ -108,7 +108,7 @@ For a service, the quote shows that it is for women. Hair or beard color for men
 - SCHOOL_OR_SUPPLY: the business itself is a barber school, barber college, barber academy, beauty school, cosmetology \
 school, barber supply or beauty supply.
 - OWN_SPACE: a street address where customers are served, including a space inside another store. The quote includes the \
-house number.
+house number, or the cross streets when the page gives no house number.
 - SALON_SUITE: the place the business works from rents or leases suites, studios or rooms to stylists, barbers or beauty \
 professionals, and the quote includes the renting words; or the business says it works in a salon suite. A suite or unit \
 number in an address is not this claim. Renting out a chair or booth is not this claim.

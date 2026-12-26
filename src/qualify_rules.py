@@ -312,7 +312,8 @@ _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|
           r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
 _UNIT = r"(?i:\b(?:suite|ste|unit|apt|room|rm|studio|space|bldg|building|floor)\b\.?\s*#?|#)\s*(?:\d[\w-]*|[A-Za-z]\b)"
 
-_HOUSE_NUMBER_RE = re.compile(r"(?<![\w$#.,/-])(?<!\d:)[1-9]\d{0,5}[A-Za-z]?(?:-\d{1,6}[A-Za-z]?)?(?=[ \t]+[A-Za-z0-9])")
+_HOUSE_NUMBER_RE = re.compile(r"(?<![\w$#.,/-])(?<!\d:)[1-9]\d{0,5}[A-Za-z]?(?:-(?:\d{1,6}[A-Za-z]?|[A-Za-z]))?"
+                              r"(?=[ \t]+[A-Za-z0-9])")
 _STREET_WORD_RE = re.compile(r"[ \t]+([A-Za-z0-9][\w.'’&-]*)")
 _NOT_A_HOUSE_BEFORE_RE = re.compile(r"\b(?:suite|ste|unit|apt|room|bldg|building|floor|hwy|highway|route|rte)\b[.\s]*#?\s*$",
                                     re.I)
@@ -406,6 +407,87 @@ def extract_places(text: str) -> list[Place]:
     """The street addresses with a house number in text, in order. An address inside a sentence is cut out first,
     because source_match.parse_street reads a whole comma part as the street line."""
     return [p for _, _, p in _find_places(text)]
+
+
+# C20(a). The words that join a street to its cross streets.
+_CROSS_WORDS_RE = re.compile(r"(?<!\w)(?:(?P<between>between)|(?P<corner>(?:at[ \t]+)?(?:the[ \t]+)?corner[ \t]+of)|(?P<at>at))"
+                             r"(?!\w)|(?<!\S)&(?!\S)", re.I)
+_AND_RE = re.compile(r"[ \t]+(?:&|and)(?=[ \t])", re.I)
+# The main street, right before those words: a name word, a street suffix and maybe a direction.
+_MAIN_STREET_RE = re.compile(r"(?<![\w.'’-])(?P<name>[A-Za-z0-9][\w'’-]*)\.?[ \t]+(?P<suffix>" + "|".join(STREET_SUFFIXES)
+                             + r")\b(?:\.?[ \t]+(?:" + "|".join(DIRECTIONS) + r")\b)?(?P<gap>\.?\s*[,(]?\s*)\Z", re.I)
+_CLAUSE_END_RE = re.compile(r"[\n!?;,]|(?<=\w{3})\.\s")         # the dot of "St." or "Mt." ends no clause
+_NOT_THERE = ("near", "nearby", "close to", "next to", "from", "between")      # before the main street: not the shop's place
+_NOT_THERE_BESIDE = tuple(w + more for w in _NOT_THERE for more in ("", " the", " the corner of"))
+_NOT_A_CROSS_STREET = frozenset(STILL_OPEN_AFTER) | frozenset("""
+noon midnight january february march april may june july august september october november december
+barber barbers barbershop shop salon
+""".split())
+
+
+def _cross_street(text, pos):
+    """(end, has a suffix) of the street name that starts at pos, or None. With no suffix it is an ordinal ("5th") or
+    starts with a capital, and holds no word for a time or a shop."""
+    line = _street_line(text, pos)
+    if line is None:
+        return None
+    name = re.sub(r"\Athe\s+", "", text[pos:line[0]].strip(), flags=re.I)
+    words = set(_TOKEN_RE.findall(_plain(name)))
+    if line[1]:
+        return line if len(words) > 1 and "near" not in words else None
+    return None if name[0].islower() or words & _NOT_A_CROSS_STREET else line
+
+
+def _name_words(text):
+    """The words of a business or street name: no first "the", no 's, a street suffix in its short form."""
+    words = [STREET_SUFFIXES.get(w, w) for w in (w.removesuffix("'s") for w in _TOKEN_RE.findall(_plain(text)))]
+    return words[1:] if words[:1] == ["the"] else words
+
+
+def _is_own_name(text, pos, street, name):
+    """True when the street found at pos is the lead's own name. With no suffix, one word of the name that is not generic
+    is enough. With a suffix, the text must go on as the name does ("Oak Street Barbers"), or be the whole name."""
+    own, length = _name_words(name), len(_name_words(text[pos:street[0]]))
+    shown = _name_words(text[pos:pos + CONTEXT_CHARS])
+    if not street[1]:
+        return bool(set(shown[:length]) & (set(own) - source_match.GENERIC_WORDS))
+    same = next((i for i, (a, b) in enumerate(zip(shown, own)) if a != b), min(len(shown), len(own)))
+    return same > length or same == length == len(own)
+
+
+def _is_crossing(text, m, name):
+    """True when the cross words m join a main street, which has a suffix, to its cross streets."""
+    before = text[max(0, m.start() - CONTEXT_CHARS):m.start()]
+    clause = _CLAUSE_END_RE.split(before.rstrip(" \t\n,("))[-1]
+    first = _cross_street(text, m.end())
+    if first is None or has_words(clause, _NOT_THERE) or (m["at"] and _is_own_name(text, m.end(), first, name)):
+        return False
+    also = _AND_RE.match(text, first[0])
+    second = _cross_street(text, also.end()) if also else None
+    main = _MAIN_STREET_RE.search(before)
+    if main and main["name"].lower() not in _SENTENCE_WORDS \
+            and (main["suffix"].lower() in _CLEAR_SUFFIXES or not main["name"][0].islower()):
+        if m["at"]:                                      # "... on Oak St. At our shop ..." starts a new sentence
+            return "\n" not in main["gap"] and not ("." in main["gap"] and m.group() == "At")
+        return second is not None or not m["between"]
+    if m["corner"] and second:                           # either street may be the main one
+        return first[1] or second[1]
+    return False
+
+
+def names_cross_streets(quote: str, name: str = "") -> bool:
+    """C20(a). True when the quote names a street and its cross streets: "between A and B", "at", "corner of" or "&".
+    This is an address for test 2 and C4(c) only, never a Place, so C2, C5 and C6 do not see it.
+    name is the lead's name: after "at" it is not a cross street.
+
+    Limits of C20 as built. Each one drops the claim, so the lead stays unsure:
+      - Stricter than the clause: besides "near", the words "nearby", "close to", "next to", "from" and "between" also rule
+        the place out when they stand before the main street in the same clause, whatever they are about ("near downtown
+        on Main St at Oak").
+      - The cross street comes first: "5th & Main St", "between A and B on Main St". Only "corner of" takes either order.
+      - The main street is a numbered highway: "US Hwy 51 at Oak Rd".
+      - The cross street is a bare word of the shop's name: "Main St at Oak" for a shop named "Oak Barbers"."""
+    return any(_is_crossing(quote, m, name) for m in _CROSS_WORDS_RE.finditer(quote))
 
 
 def same_place(a: Place, b: Place) -> bool:
@@ -676,7 +758,8 @@ def _effect(claim, q, quote, places, lead, read_date):
         if q.find(SCHOOL_SUPPLY_PHRASES):
             return "fail", None
     elif t == "OWN_SPACE":
-        return ("pass", None) if places else "address"
+        crossing = names_cross_streets(quote, lead.name) and not q.follows(q.start, _NOT_THERE_BESIDE)     # C20(a)
+        return ("pass", None) if places or crossing else "address"
     elif t == "SALON_SUITE":
         suites = q.find(SUITE_WORDS, lambda m: m.group() in UNIT_NOUNS and UNIT_NUMBER_RE.match(q.text, m.end()))
         renting = q.find(RENTING_WORDS, lambda m: q.follows(m.start(), RENTED_SEAT) or q.precedes(m.end(), RENTED_SEAT))
@@ -782,7 +865,8 @@ def test_barbershop(cs: Sequence[CheckedClaim]) -> TestResult:
 
 
 def test_own_space(cs: Sequence[CheckedClaim], any_address_shown: bool) -> TestResult:
-    """C4. any_address_shown: a page that was read shows a street address, so mobile wording does not fail."""
+    """C4. any_address_shown: a page that was read shows a street address, or a kept OWN_SPACE claim gives cross streets
+    (C20(a)), so mobile wording does not fail."""
     types = ("OWN_SPACE", "SALON_SUITE", "HOME_OR_MOBILE")
     fails = _of(cs, types, "fail") if any_address_shown else _of(cs, types, "fail", "fail_if_no_address")
     return _verdict(fails, _of(cs, types, "undecided"), _of(cs, types, "pass"), "quote")
@@ -881,10 +965,11 @@ def decide(lead: LeadFacts, site: SiteRead, claims: Sequence[Claim] | None, read
         else:
             checked.append(c)
     differs = _address_differs(lead, site)
+    address_shown = any(extract_places(p.text) for p in read) or bool(_of(checked, ("OWN_SPACE",), "pass"))
     read_failed = site.failed_required() or model_failed or (claims is None and bool(read))
     tests = {
         "barbershop": test_barbershop(checked),
-        "storefront": test_own_space(checked, any(extract_places(p.text) for p in read)),
+        "storefront": test_own_space(checked, address_shown),
         "independent": test_not_chain(checked, site, _other_page_lists_locations(lead, site)),
         "operating": test_operating(checked),
     }

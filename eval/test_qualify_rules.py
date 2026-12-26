@@ -117,7 +117,17 @@ def places(*streets):
     return {"add": streets, "claims": [("LOCATION", s) for s in streets]}
 
 
+CROSS = "Tazzelorn Ave between Oak St and Elm St"
+
+
+def crossing(line, quote=None, more=(), claimed=True):
+    """C20(a). A home page that shows no house number: the line is the only one about where the shop is."""
+    return {"home": [HOME[0], line, *HOME[2:], *(q for _, q in more)], "without": ["OWN_SPACE"],
+            "claims": [("OWN_SPACE", quote or line)] * claimed + list(more)}
+
+
 SECOND, THIRD = "220 Pellagrix Rd, Quistomere, NC 28205", "31 Narvoshe Blvd, Quistomere, NC 28210"
+CROSSINGS = (CROSS, "Corner of Pellagrix Rd & Oak St", "Narvoshe Blvd at Elm")
 OTHER_ADDR = ["We are a neighborhood barbershop.", f"Visit us at {SECOND}", f"{TEAM}."]
 FAR = {"address": "77 Skormavel St", "postal_code": "28277"}      # a listed address the site does not show
 F1, F2, F3, F4 = ("FPPP NOT_BARBERSHOP", "PFPP NO_STOREFRONT", "PPFP NOT_INDEPENDENT", "PPPF NOT_OPERATING")
@@ -181,11 +191,33 @@ CASES = [   # (name, build arguments, expected)
     ("t2: own-space quote without a house number",
      {"add": ["Find us on Tazzelorn Ave"], "without": ["OWN_SPACE"],
       "claims": [("OWN_SPACE", "Find us on Tazzelorn Ave")]}, U2),
+    ("t2: C20 cross streets, no house number", crossing(CROSS), ALL_PASS),
+    ("t2: C20 'near' two streets", crossing("Near Oak St and Elm St"), U2),
+    ("t2: C20 a street and a time", crossing("Oak St at 5"), U2),
+    ("t2: C20 the shop's own name after 'at'", crossing("Located on Tazzelorn Ave at Vombrique"), U2),
+    ("t2: C20 'near' cut off the quote", crossing("Near Tazzelorn Ave & Oak St", "Tazzelorn Ave & Oak St"), U2),
+    ("t2: C20 'near the corner of' cut off the quote",
+     crossing("Near the corner of Tazzelorn Ave & Oak St", "Tazzelorn Ave & Oak St"), U2),
+    ("t2: C20 'between' cut off the quote", crossing("Between Oak St & Elm St", "Oak St & Elm St"), U2),
+    ("t2: C20 mobile wording beside a cross-street address (C4(c))",
+     crossing(CROSS, more=[("HOME_OR_MOBILE", "We make house calls")]), ALL_PASS),
+    ("t2: C20 mobile wording, the cross streets on the page but in no claim",
+     {**crossing(CROSS, more=[("HOME_OR_MOBILE", "We make house calls")], claimed=False)}, F2),
+    ("t2: C20 mobile wording beside a dropped 'near' claim",
+     crossing("Near Oak St and Elm St", more=[("HOME_OR_MOBILE", "We make house calls")]), F2),
+    ("t2: C20 a home shop still fails with cross streets",
+     crossing(CROSS, more=[("HOME_OR_MOBILE", "Cuts from my home studio")]), F2),
     # ---- test 3 (C5)
     ("t3: 2 locations", places(ADDR, SECOND), ALL_PASS),
     ("t3: 3 locations", places(ADDR, SECOND, THIRD), F3),
     ("t3: 3 locations in one quote",
      {"add": [f"{ADDR} / {SECOND} / {THIRD}"], "claims": [("LOCATION", f"{ADDR} / {SECOND} / {THIRD}")]}, F3),
+    ("t3: C20 three cross-street addresses are never counted as locations",
+     {"home": [HOME[0], *HOME[2:], *CROSSINGS], "without": ["OWN_SPACE"],
+      "claims": [("OWN_SPACE", s) for s in CROSSINGS]}, ALL_PASS),
+    ("t3: C20 the same as LOCATION claims: not countable, never a chain",
+     {"home": [HOME[0], *HOME[2:], *CROSSINGS], "without": ["OWN_SPACE"],
+      "claims": [(t, s) for t in ("OWN_SPACE", "LOCATION") for s in CROSSINGS]}, U3),
     ("t3: one location listed twice counts once",
      places(ADDR, "4180 Tazzelorn Avenue, Quistomere", SECOND), ALL_PASS),
     ("t3: closed and future locations left out",
@@ -655,8 +687,81 @@ def scenarios(qr):
             ("no suffix, with city, state and ZIP", "4500 Tazzelorn, Quistomere, NC 28202",
              [P("tazzelorn", "4500", "28202")]),
             ("no suffix and no city", "4500 Tazzelorn", []),
-            ("two in one line", "123 Tazzelorn Ave and 9 Pellagrix Rd", [main, P("pellagrix rd", "9", "")])):
+            ("two in one line", "123 Tazzelorn Ave and 9 Pellagrix Rd", [main, P("pellagrix rd", "9", "")]),
+            ("C20 a house number with a hyphen and a letter", "Visit 123-A Tazzelorn Ave", [main]),
+            ("C20 the same with two letters", "Visit 123-AB Tazzelorn Ave", []),
+            ("C20 'Open 7-A day'", "Open 7-A day", []), ("C20 '5-a side'", "5-a side on Oak St", []),
+            ("a range of house numbers", "123-125B Tazzelorn Ave", [main]),
+            ("C20 cross streets are no location", CROSS, [])):
         ck(f"address: {label}", ep(s) == want)
+
+    # ---- cross streets (C20(a))
+    for label, s in (
+            ("between two streets", CROSS), ("in a sentence", f"Find us on {CROSS}, next to the bank."),
+            ("between, bare names", "Tazzelorn Ave between Oak and Elm"),
+            ("between, with '&' and ordinals", "Tazzelorn Ave (between 5th & 6th)"),
+            ("corner of, '&'", "corner of Tazzelorn Ave & Oak St"),
+            ("corner of, 'and'", "We are on the corner of Tazzelorn Ave and Oak"),
+            ("corner of, the main street second", "Corner of 5th and Tazzelorn Ave"),
+            ("at the corner of", "Tazzelorn Ave at the corner of Oak St"),
+            ("comma, corner of", "Tazzelorn Ave, corner of Oak"),
+            ("at, a bare name", "Tazzelorn Ave at Oak"), ("at, an ordinal", "Tazzelorn Ave at 5th"),
+            ("at, a dot after the suffix", "Tazzelorn Ave. at Oak St."),
+            ("at, a direction after the suffix", "Tazzelorn Ave NW at Oak"),
+            ("&", "Tazzelorn Ave & Oak St"), ("capitals", "TAZZELORN AVE AT OAK ST"),
+            ("lower case, both with a suffix", "tazzelorn ave at oak st"),
+            ("between, on the next line", "Tazzelorn Ave\nBetween Oak St and Elm St"),
+            ("'near' about something else", "Near the park, on Tazzelorn Ave at Oak")):
+        ck(f"cross streets: {label}", qr.names_cross_streets(s) is True)
+    for label, s in (
+            ("near", "near Oak St and Elm St"), ("near, '&'", "Near Oak St & Elm St"),
+            ("near, at", "We are near Tazzelorn Ave at Oak St"),
+            ("near the corner of", "near the corner of Tazzelorn Ave and Oak St"),
+            ("near, an abbreviated name", "near Mt. Tazzelorn Rd at Oak St"),
+            ("near, the cross streets on the next line", "Near Tazzelorn Ave\nbetween Oak St and Elm St"),
+            ("near on the other side", "Tazzelorn Ave near Oak St"),
+            ("close to, minutes from", "Close to Oak St & Elm St, minutes from Tazzelorn Ave at Oak"),
+            ("a time", "Oak St at 5"), ("a time with am", "Oak St at 9am"), ("noon", "Oak St at Noon"),
+            ("a weekday", "Oak St at Monday noon"), ("two times", "Oak St between 9 and 5"),
+            ("two weekdays", "Oak St between Monday and Friday"),
+            ("two months", "Oak St between May and June"),
+            ("a time, then near a street", "Oak St at noon near Elm St"),
+            ("no suffix", "between Oak and Elm"), ("no suffix, corner of", "corner of Oak and Elm"),
+            ("no main street", "between Oak St and Elm St"), ("no main street, '&'", "between Oak St & Elm St"),
+            ("main street with no suffix", "Tazzelorn between Oak St and Elm St"),
+            ("one cross street of two", "Tazzelorn Ave between Oak St and the park"),
+            ("a street alone", "Find us on Tazzelorn Ave"), ("two streets, no cross word", "Tazzelorn Ave and Oak St"),
+            ("the corner of one street", "corner of Tazzelorn Ave"), ("down the street", "Down the street at Oak"),
+            ("a new sentence", "Find us on Tazzelorn Ave. At Vombrique we care"),
+            ("a new line", "Tazzelorn Ave\nAt Vombrique we care"),
+            ("the shop is not a cross street", "Tazzelorn Ave at Vombrique Barbershop"),
+            ("a word that is no street name", "A great place at Oak"), ("an empty text", "")):
+        ck(f"not cross streets: {label}", qr.names_cross_streets(s) is False)
+
+    def own(s, name=SHOP):                               # what check_claim returns for one OWN_SPACE claim
+        page = read_site({"/": html([HOME[0], s], title=name)}).pages[0]
+        return qr.check_claim(qr.Claim("OWN_SPACE", "p1", s, "current", None), {"p1": page},
+                              qr.LeadFacts(**{**LEAD, "name": name}), READ)
+
+    c = own(CROSS)
+    ck("cross streets: the kept claim passes and holds no place", getattr(c, "effect", c) == "pass" and c.places == ())
+    ck("cross streets: a claim without them is dropped as 'address'",
+       {own(s) for s in ("near Oak St and Elm St", "Oak St at 5", "between Oak and Elm")} == {"address"})
+    for label, name, s in (
+            ("the whole name", "Vombrique", "Tazzelorn Ave at Vombrique"),
+            ("the name cut short", "Vombrique Barbershop", "Tazzelorn Ave at Vombrique"),
+            ("with 's", "Vombrique\u2019s Barbershop", "Tazzelorn Ave at Vombrique's"),
+            ("in capitals, after 'the'", "The Vombrique", "TAZZELORN AVE AT THE VOMBRIQUE"),
+            ("a name that starts with a street", "Oak Street Barbers", "Tazzelorn Ave at Oak Street Barbers"),
+            ("the same, the suffix written short", "Oak Street Barbers", "Tazzelorn Ave at Oak St. Barbers"),
+            ("a bare word that is also the name", "Oak Barbers", "Tazzelorn Ave at Oak")):
+        ck(f"own name after 'at' is no cross street: {label}", own(s, name) == "address")
+    for label, name, s in (
+            ("a street that shares a word with the name", "Vombrique Barbershop", "Tazzelorn Ave at Vombrique Way"),
+            ("the street the shop is named after", "Oak Street Barbers", "Tazzelorn Ave at Oak Street"),
+            ("another street", "Vombrique Barbershop", "Tazzelorn Ave at Oak"),
+            ("'corner of', where a name does not stand", "Oak Barbers", "Corner of Tazzelorn Ave and Oak")):
+        ck(f"own name after 'at', still a cross street: {label}", getattr(own(s, name), "effect", None) == "pass")
     ck("address: same place compares the ZIP only when both show one",
        qr.same_place(main, P("tazzelorn ave", "123", "28202"))
        and not qr.same_place(P("tazzelorn ave", "123", "28203"), P("tazzelorn ave", "123", "28202"))
@@ -667,6 +772,9 @@ def scenarios(qr):
 
     ck("address: the listed address drops its unit and takes the stored ZIP",
        listed() == P("tazzelorn ave", "4180", "28202"))
+    ck("address: C20 a listed or shown '4180-A' is the listed 4180",
+       listed(address="4180-A Tazzelorn Ave") == listed()
+       and [qr.same_place(p, listed()) for p in ep("Visit 4180-A Tazzelorn Ave")] == [True])
     ck("address: a listed address after a venue name",
        listed(address="Ulverdane Mall, 4180 Tazzelorn Ave", postal_code=None) == P("tazzelorn ave", "4180", ""))
     ck("address: no listed address, or one with no house number, is None",
@@ -822,11 +930,12 @@ for _label, _ok in SCENARIOS or []:
 def slowest():
     """Seconds of the slowest hostile text. A page is up to 30,000 characters and may be built to be slow."""
     worst = 0.0
-    for tail in (" ", ", ", "A.", "1", "1 ", "1 Main St ", "Main ", "may ", "1 Main St\nA "):
+    for tail in (" ", ", ", "A.", "1", "1 ", "1 Main St ", "Main ", "may ", "1 Main St\nA ", "Main St & ", "& ", "at Oak ",
+                 "St ", "corner of ", "Main St between Oak and ", "near "):
         text = ("1 Main St, " + tail * page_fetch.MAX_CHARS_PER_LEAD)[:page_fetch.MAX_CHARS_PER_LEAD]
         t0 = time.monotonic()
         for f in (qualify_rules.extract_places, qualify_rules.parse_dates, qualify_rules.stated_count,
-                  qualify_rules.without_unit_numbers):
+                  qualify_rules.without_unit_numbers, qualify_rules.names_cross_streets):
             f(text)
         worst = max(worst, time.monotonic() - t0)
     for tail in ("women. ", "women color ", "not a ", "not a franchise ", "barbers ", "suite 1 ", "rent suite ", "booth ",
@@ -990,6 +1099,16 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
      "    if ranking := ():", "case r17: undecided even when two locations"),
     ("R18 a generic word names any shop", "        if not _is_name_evidence(shown, lead.name):\n            continue\n", "",
      "as written C2 another shop's page"),
+    ("C20 cross streets not read", "if places or crossing else", "if places else", "case t2: C20 cross streets"),
+    ("C20 'near' beside the quote ignored", "not q.follows(q.start, _NOT_THERE_BESIDE)", "True", "case t2: C20 'near' cut off"),
+    ("C20 'near' in the quote ignored", "or has_words(clause, _NOT_THERE)", "", "not cross streets: near, '&'"),
+    ("C20 a cross-street pass is not a shown address", ' or bool(_of(checked, ("OWN_SPACE",), "pass"))', "",
+     "case t2: C20 mobile wording beside a cross-street"),
+    ("C20 the shop's own name taken for a street", "(m[\"at\"] and _is_own_name(text, m.end(), first, name))", "False",
+     "case t2: C20 the shop's own name"),
+    ("C20 the main street needs no suffix", "return first[1] or second[1]", "return True",
+     "not cross streets: no suffix, corner of"),
+    ("C20 a time taken for a street", "words & _NOT_A_CROSS_STREET", "False", "not cross streets: noon"),
     ("R19 the other page ignored", "    if other_page:", "    if False:", "case r19: a page that fails C2 shows 3"),
 ]
 
