@@ -33,7 +33,8 @@ Flow: with --qualify live build the model client first, and stop if that fails, 
 has graph_results rows, refuse an existing checkpoint file <area data folder>/checkpoints/<graph run id>.sqlite, build
 each lead's state with e2e_db.lead_to_state, run lead_graph.run_leads on a NEW checkpoint file, write every final
 state with e2e_db.write_graph_result inside ONE transaction (a failure mid-write rolls back: 0 rows for the graph run
-id, non-zero exit; the checkpoint file stays, so a rerun needs a new id), print counts. Every refusal happens before
+id, non-zero exit; the checkpoint file stays, so a rerun needs a new id), print counts. The review queue row of every
+needs_review lead (C22, src/review_queue.py) is written in that same transaction. Every refusal happens before
 anything is written. code_commit is
 recorded as source_job records it (git rev-parse HEAD).
 
@@ -60,6 +61,7 @@ import lead_graph          # noqa: E402
 import lead_state          # noqa: E402
 import owner_node          # noqa: E402
 import qualify_stage       # noqa: E402
+import review_queue        # noqa: E402
 import source_areas        # noqa: E402
 import source_job          # noqa: E402
 
@@ -352,6 +354,7 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             with e2e_db.transaction(conn):          # all rows of the run or none
                 for s in finals:
                     e2e_db.write_graph_result(conn, graph_run_id, s, own_transaction=False)
+                queued = review_queue.write_rows(conn, graph_run_id, finals)
         except Exception as e:
             return stop(f"writing graph_results failed ({type(e).__name__}); rolled back, 0 rows stored for this "
                         "graph run id. " + ("One --resume writes them from the checkpoint with no new model call."
@@ -373,6 +376,7 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         print("\n".join([*qualify_lines(finals), spend_line(meter, args.spend_cap)]))
     print("status: " + "   ".join(f"{k} {n}" for k, n in sm["status"].items()))
     print(f"graph_results rows written {written}")
+    print(f"review queue rows written {queued}")
     return EXIT_OK
 
 

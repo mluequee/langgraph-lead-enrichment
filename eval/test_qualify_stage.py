@@ -1,5 +1,6 @@
 """Free checks for phase 3 part 4: src/qualify_stage.py, the qualify stage in src/lead_graph.py, --qualify live in
-src/e2e_run.py, and the schema 2 migration and evidence check in src/e2e_db.py (protocol Appendix C, C8 to C12, C14).
+src/e2e_run.py, and the schema 2 and 3 migrations and evidence check in src/e2e_db.py (protocol Appendix C, C8 to C12, C14,
+C21, C22).
 
     python eval/test_qualify_stage.py
 
@@ -44,6 +45,7 @@ import page_fetch                                 # noqa: E402
 import qualify_model                              # noqa: E402
 import qualify_rules                              # noqa: E402
 import qualify_stage                              # noqa: E402
+import review_queue                               # noqa: E402
 
 check = off.Checker()
 for _label, _ok in off.self_test():
@@ -65,8 +67,12 @@ V1_SHA256 = "eddbeddc6ee000ace406cac456dd4fa536c60722a8433bc932fa6de644f4beb4"
 check("migration: entry 1 is the shipped text",
       hashlib.sha256("\n;\n".join(e2e_db.MIGRATIONS[1]).encode()).hexdigest() == V1_SHA256)
 check("migration: entry 2 adds one column and nothing else",
-      e2e_db.SCHEMA_VERSION == 2
-      and e2e_db.MIGRATIONS.get(2) == ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"])
+      e2e_db.MIGRATIONS.get(2) == ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"])
+check("migration: entry 3 only creates, and names no older table but graph_results as a reference",
+      e2e_db.SCHEMA_VERSION == 3 and len(e2e_db.MIGRATIONS.get(3, ())) == 4
+      and all(re.match(r"CREATE (TABLE|TRIGGER) review_", s) for s in e2e_db.MIGRATIONS[3])
+      and not re.search(r"\b(leads|lead_fields|source_runs|frame_members|option_c_links|qualify_json)\b",
+                        " ".join(e2e_db.MIGRATIONS[3])))
 
 GR_COLS = ("graph_run_id, lead_key, status, route, intake_json, reason_codes_json, stage_status_json, code_commit, "
            "finished_at")
@@ -86,32 +92,58 @@ def dump(conn):
             for n in names if n != "schema_meta"}
 
 
+EMPTY = {"review_queue": [], "review_decisions": []}             # the tables of version 3
+
+
 _before = dump(_c)
 check("migration: setup, a version 1 file with rows", e2e_db.schema_version(_c) == 1 and len(_before["graph_results"]) == 3)
 _c.close()
 _c = tmp_db("old.db")
-check("migration: opening a version 1 file takes it to 2, every old row unchanged", e2e_db.schema_version(_c) == 2
-      and dump(_c) == _before)
+check("migration: opening a version 1 file takes it to 3, every old row unchanged", e2e_db.schema_version(_c) == 3
+      and dump(_c) == {**_before, **EMPTY})
 _cols = [r[1] for r in _c.execute("PRAGMA table_info(graph_results)")]
 check("migration: qualify_json is the last column and NULL on every old row", _cols[-1] == "qualify_json"
       and [r[0] for r in _c.execute("SELECT qualify_json FROM graph_results")] == [None] * 3)
 _schema = _c.execute("SELECT group_concat(sql) FROM sqlite_master").fetchone()[0]
 _c2 = tmp_db("old.db")
-check("migration: a second open changes nothing", e2e_db.schema_version(_c2) == 2 and dump(_c2) == _before
+check("migration: a second open changes nothing", e2e_db.schema_version(_c2) == 3 and dump(_c2) == {**_before, **EMPTY}
       and _c2.execute("SELECT group_concat(sql) FROM sqlite_master").fetchone()[0] == _schema)
 _new = tmp_db("new.db")
-check("migration: a new file starts at 2 with the same columns", e2e_db.schema_version(_new) == 2
+check("migration: a new file starts at 3 with the same columns", e2e_db.schema_version(_new) == 3
       and [r[1] for r in _new.execute("PRAGMA table_info(graph_results)")] == _cols)
-_c = e2e_db.connect(os.path.join(TMP, "v3.db"))
+# ---- version 2 (the phase 3 result) to 3
+_c = e2e_db.connect(os.path.join(TMP, "v2.db"))
+e2e_db.migrate(_c, target=2)
+fx.overture_run(_c, [fx.spec(1), fx.spec(2)], "overture-r1", "2026-12-11T00:00:00Z")
+e2e_db.write_graph_result(_c, "g2", {"lead_key": "ovt:fx0001", "status": "needs_review", "route": "needs_review", "intake": None,
+                                     "qualify": {"decision": "unsure", "dropped": {"quote": 1}}})
+
+
+def whole(conn):
+    """Every row of every table of version 2, all columns."""
+    return {n: [tuple(r) for r in conn.execute(f"SELECT * FROM {n} ORDER BY 1, 2")] for n in (
+        "source_runs", "leads", "lead_fields", "frame_members", "option_c_links", "graph_results")}
+
+
+_before2 = whole(_c)
+check("migration: setup, a version 2 file with leads and a graph result", e2e_db.schema_version(_c) == 2
+      and len(_before2["leads"]) == 2 and len(_before2["graph_results"]) == 1)
+_c.close()
+_c = tmp_db("v2.db")
+check("migration: opening a version 2 file takes it to 3 and keeps every older row, all columns",
+      e2e_db.schema_version(_c) == 3 and whole(_c) == _before2)
+check("migration: the review tables start empty: an older run is not queued afterwards",
+      [_c.execute(f"SELECT count(*) FROM {n}").fetchone()[0] for n in EMPTY] == [0, 0])
+_c = e2e_db.connect(os.path.join(TMP, "v4.db"))
 e2e_db.migrate(_c)
-_c.execute("UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'")
+_c.execute("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'")
 _c.close()
 try:
-    e2e_db.open_db(os.path.join(TMP, "v3.db"))
+    e2e_db.open_db(os.path.join(TMP, "v4.db"))
     _refused = False
 except e2e_db.SchemaVersionError:
     _refused = True
-check("migration: a version 3 file is refused", _refused)
+check("migration: a version 4 file is refused", _refused)
 
 # ============================================================================================ 2. evidence check (C12)
 QUOTE = "Our barbers are here six days a week"
@@ -183,6 +215,11 @@ def evidence_scenarios(db):
     case("stage ok with nothing stored", 1, lambda q: "none")
     case("stage placeholder with nothing stored", 0, lambda q: "none", stage="placeholder")
     case("stage error with nothing stored", 0, lambda q: "none", stage="error")
+    lost = {"type": "CLOSED", "status": "current", "person": None, "page_id": "p1", "quote": "not on the page",
+            "reason": "quote"}
+    case("a dropped claim beside good rows (C21: never evidence)", 0, lambda q: q.update(dropped_claims=[lost]))
+    case("a dropped claim cannot stand in for a missing entry", 1,
+         lambda q: (q["evidence"].pop(0), q.update(dropped_claims=[{**lost, "test": "barbershop"}]))[2:])
     store(db, conn, "two", "ovt:a", good_result())
     store(db, conn, "two", "ovt:b", {**good_result(), "reads": []})
     out.append(("evidence: lead_keys limits the check", db.qualify_evidence_check(conn, "two", quiet=True) == 1
@@ -365,6 +402,14 @@ STAGE_CASES = [  # (name, pages, claims, website, expected, read_failed, model c
     ("no website", None, GOOD, None, "UUUU unsure:barbershop", False, False),
     ("platform website", None, GOOD, ADDRESS_ONLY, "UUUU unsure:barbershop", False, False),
 ]
+
+
+DROPPED_CLAIMS = (("CLOSED", "Fustavane is gone", {"person": "Fustavane"}),              # not on the page
+                  ("SHOP_TEAM", TEAM, {"status": "future", "page_id": "p1"}))             # on the page, wrong status
+DROPPED_STORED = [
+    {"type": "CLOSED", "status": "current", "person": "Fustavane", "page_id": "p1", "quote": "Fustavane is gone",
+     "reason": "quote"},
+    {"type": "SHOP_TEAM", "status": "future", "person": None, "page_id": "p1", "quote": TEAM, "reason": "status"}]
 
 
 def run_stage(runner, state=None):
@@ -576,9 +621,14 @@ def stage_scenarios(qs):
        and letters(q) == "PPPP qualified")
     q = run_stage(make_runner(qs, FakeModel((*GOOD, ("CLOSED", "not there")))))
     ck("stored: dropped claims are counted by reason", q["dropped"] == {"quote": 1})
-    q = run_stage(make_runner(qs, FakeModel((*GOOD, ("CLOSED", "Fustavane is gone", {"person": "Fustavane"})))))
-    ck("stored: no quote and no person of a dropped claim (C21 is not built yet)", q["dropped"] == {"quote": 1}
-       and "fustavane" not in json.dumps(q).lower())
+    plain = run_stage(make_runner(qs))
+    ck("stored: a lead with no dropped claim has an empty list", plain["dropped_claims"] == [])
+    q = run_stage(make_runner(qs, FakeModel((*GOOD, *DROPPED_CLAIMS))))
+    ck("dropped: each one is stored with type, status, person, page id, quote and drop reason (C21)",
+       q["dropped_claims"] == DROPPED_STORED and q["dropped"] == {"quote": 1, "status": 1})
+    ck("dropped: they are never evidence: every other key is as without them",
+       {k: v for k, v in q.items() if k not in ("dropped", "dropped_claims")}
+       == {k: v for k, v in plain.items() if k not in ("dropped", "dropped_claims")})
     q = run_stage(make_runner(qs, net=Net({"/": html([*HOME, "Pellet " * 6000])})))
     ck("stored: a text cut is recorded", q["chars_cut"] > 0 and q["site"] == "own")
 
@@ -680,11 +730,11 @@ check("count-sites: runs on a version 1 file and leaves every byte as it was", _
       and os.listdir(_AREA_DIR) == ["e2e.db"])
 e2e_db.open_db(_v1).close()
 _rc, _text, _exc = cli(_COUNT, data_dir=_AREA_DIR, transport=Net(), resolve=Net.resolve)
-check("count-sites: runs on a version 2 file", _exc is None and _rc == 0 and "readable 1" in _text)
+check("count-sites: runs on a version 3 file", _exc is None and _rc == 0 and "readable 1" in _text)
 _c = e2e_db.connect(_v1)
-_c.execute("UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'")
+_c.execute("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'")
 _c.close()
-check("count-sites: a version 3 file is refused", cli(_COUNT, data_dir=_AREA_DIR)[0] == 2)
+check("count-sites: a version 4 file is refused", cli(_COUNT, data_dir=_AREA_DIR)[0] == 2)
 _empty = os.path.join(TMP, "nothing")
 check("count-sites: no database is refused and none is created", cli(_COUNT, data_dir=_empty)[0] == 2
       and not os.path.exists(_empty))
@@ -926,6 +976,25 @@ check("run: beyond the fixed codes no console line says 'open' (C19(c))",
 check("run: the summary has the spend", "$0.1320 of cap $4.00   calls 4   not settled 0" in _text)
 check("run: the ledger is beside the checkpoint", files("qa-full") == ["qa-full.keys.txt", "qa-full.spend.txt", "qa-full.sqlite"])
 check("run: nothing traced", _model.traced == [False] * 4)
+
+
+def queue(gid):
+    return {r["lead_key"]: r for r in _conn.execute("SELECT * FROM review_queue WHERE graph_run_id = ?", (gid,))}
+
+
+_queue = queue("qa-full")
+check("queue: one row, for the needs_review lead only, and its count is printed", sorted(_queue) == [KEYS[2]]
+      and "review queue rows written 1\n" in _text)
+_rc, _text, _exc = e2e(live("qa-dropped"), Sequence((*GOOD[1:3], *DROPPED_CLAIMS), GOOD))
+_stored = json.loads(rows("qa-dropped")[KEYS[0]]["qualify_json"])
+check("run: dropped claims are stored in full and are no evidence failure (Q-G3)", _rc == 0
+      and _stored["dropped_claims"] == DROPPED_STORED
+      and e2e_db.qualify_evidence_check(_conn, "qa-dropped", KEYS, quiet=True) == 0)
+check("run: no dropped quote or person on the console, the counts only", "fustavane" not in _text.lower()
+      and TEAM not in _text and "qualify claims dropped: quote 1   status 1\n" in _text)
+_queue = queue("qa-dropped")
+check("queue: a lead with dropped claims is queued without them", sorted(_queue) == [KEYS[0], KEYS[2]]
+      and "gone" not in "".join(str(v) for r in _queue.values() for v in tuple(r)))
 _env = os.environ["LANGSMITH_TRACING"], os.environ["LANGCHAIN_TRACING_V2"]
 os.environ["LANGSMITH_TRACING"] = os.environ["LANGCHAIN_TRACING_V2"] = "true"
 _seen = []
@@ -1044,6 +1113,14 @@ check("failed write: a live run is told to resume, not to pay again under a new 
 _rc, _text, _exc = e2e(live("qa-write", None, *_resume), _model)
 check("failed write: the resume writes every row with no new call", _rc == 0 and len(_model.sent) == 4
       and sorted(rows("qa-write")) == KEYS)
+_real_queue = review_queue.write_rows
+review_queue.write_rows = lambda *a, **k: (_ for _ in ()).throw(RuntimeError(SECRET))
+try:
+    _rc, _text, _exc = e2e(live("qa-queue"), FakeModel())
+finally:
+    review_queue.write_rows = _real_queue
+check("failed write: a queue row that cannot be written takes the graph rows back with it", _rc == 2 and "--resume" in _text
+      and SECRET not in _text and rows("qa-queue") == {} and queue("qa-queue") == {})
 
 # ---- refusals: nothing is written
 _never = lambda: (_ for _ in ()).throw(AssertionError("client asked for"))        # noqa: E731
@@ -1178,6 +1255,10 @@ MUTATIONS = [   # (name, module, scenarios, changes, start of a check that must 
      "graph: open_not_proven goes on"),
     ("the operating value not stored", "qualify_stage", on_stage, [('"operating": d.operating,', "")],
      "stage: baseline: the operating value"),
+    ("the person of a dropped claim not stored", "qualify_stage", on_stage, [('"person": c.person, ', "")], "dropped: each one"),
+    ("a dropped claim stored as evidence", "qualify_stage", on_stage,
+     [("    return {**d.result,", "    d.result['evidence'] += [{'quote': c.quote} for c, _ in d.dropped_claims]\n    return {**d.result,")],
+     "dropped: they are never evidence"),
     ("QUALIFY_READ_FAILED left out", "lead_graph", on_graph,
      [(' + [qualify_stage.QUALIFY_READ_FAILED] * q["read_failed"]', "")], "graph: unsure after a failed read"),
     ("evidence: an entry with no quote accepted", "e2e_db", evidence_scenarios,

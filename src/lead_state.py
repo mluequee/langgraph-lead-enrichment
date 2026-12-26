@@ -73,6 +73,7 @@ class QualifyResult(TypedDict):
     usage: NotRequired[dict | None]              # model, input_tokens, output_tokens, usd (None: not known), prompt_version
     address_differs: NotRequired[bool | None]    # C6: recorded, used by no rule
     dropped: NotRequired[dict[str, int]]         # C7: drop reason -> count
+    dropped_claims: NotRequired[list[dict]]      # C21: type, status, person, page_id, quote, reason; never evidence, never shown
 
 
 def validate_qualify(result) -> None:

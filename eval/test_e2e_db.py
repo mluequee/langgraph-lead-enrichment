@@ -169,15 +169,18 @@ check("lead_state: the six intake reason codes exist, each equal to its own name
 
 # ================================================================================== 2. schema and migrations
 conn = new_db("schema.db")
-check("schema: version is 2 after open_db", db.schema_version(conn) == 2 == db.SCHEMA_VERSION)
+check("schema: version is 3 after open_db", db.schema_version(conn) == 3 == db.SCHEMA_VERSION)
 check("schema: MIGRATIONS hold versions 1..SCHEMA_VERSION", sorted(db.MIGRATIONS) == list(range(1, db.SCHEMA_VERSION + 1)))
 _objs = {(r[0], r[1]) for r in conn.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
 _tables = {n for t, n in _objs if t == "table"}
-check("schema: the seven tables exist",
+check("schema: the nine tables exist",
       _tables == {"schema_meta", "source_runs", "leads", "lead_fields", "frame_members", "option_c_links",
-                  "graph_results"})
+                  "graph_results", "review_queue", "review_decisions"})
 check("schema: view name_scan_business_names exists", ("view", "name_scan_business_names") in _objs)
-check("schema: four Place ID triggers exist", sum(1 for t, _ in _objs if t == "trigger") == 4)
+check("schema: four Place ID triggers and the two that keep review_decisions append-only exist",
+      sorted(n for t, n in _objs if t == "trigger") == [
+          "leads_place_id_insert", "leads_place_id_update", "option_c_links_place_id_insert",
+          "option_c_links_place_id_update", "review_decisions_no_delete", "review_decisions_no_update"])
 
 
 def cols(table):
@@ -200,17 +203,22 @@ check("schema: frame_members, option_c_links, graph_results columns",
       and cols("graph_results") == ["graph_run_id", "lead_key", "status", "route", "intake_json",
                                     "reason_codes_json", "stage_status_json", "code_commit", "finished_at",
                                     "qualify_json"])
+check("schema: review_queue and review_decisions columns",
+      cols("review_queue") == ["graph_run_id", "lead_key", "reason_codes_json", "proven_json", "missing_json", "link",
+                               "link_kind", "created_at"]
+      and cols("review_decisions") == ["id", "graph_run_id", "lead_key", "decision", "reason_code", "evidence_type",
+                                       "evidence_date", "reviewer", "decided_at"])
 check("schema: foreign keys are on", conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1)
-check("schema: migrate again is a no-op at version 2", db.migrate(conn) == 2 and count(conn, "schema_meta") == 1)
+check("schema: migrate again is a no-op at version 3", db.migrate(conn) == 3 and count(conn, "schema_meta") == 1)
 _raw_conn = db.connect(os.path.join(TMP, "empty.db"))
 _conns.append(_raw_conn)
 check("schema: a new file has version 0 before migrate", db.schema_version(_raw_conn) == 0)
-check("schema: migrate takes it from 0 to 2", db.migrate(_raw_conn) == 2)
+check("schema: migrate takes it from 0 to 3", db.migrate(_raw_conn) == 3)
 _raw_conn.execute("UPDATE schema_meta SET value = '99' WHERE key = 'schema_version'")
 check("schema: a newer schema version is refused",
       isinstance(raises(lambda: db.migrate(_raw_conn), db.SchemaVersionError), db.SchemaVersionError))
-check("schema: reopening a version 2 file keeps the data",
-      db.schema_version(db.open_db(os.path.join(TMP, "schema.db"))) == 2)
+check("schema: reopening a version 3 file keeps the data",
+      db.schema_version(db.open_db(os.path.join(TMP, "schema.db"))) == 3)
 
 # ================================================================================== 3. rows from the converter
 RS = rowsets()
@@ -675,7 +683,7 @@ check("insert_meta: a repeated key raises", isinstance(raises(lambda: db.insert_
 check("known_place_ids and held_lead_keys: leads.place_id plus option_c_links; the linked lead keys",
       db.known_place_ids(un) == {"fakepid-0001", "fakepid-0002", "fakepid-0003", "fakepid-0009"}
       and db.held_lead_keys(un) == {"ovt:un1"})
-check("union: the schema version is unchanged (2)", db.schema_version(un) == 2 == db.SCHEMA_VERSION)
+check("union: the schema version is unchanged (3)", db.schema_version(un) == 3 == db.SCHEMA_VERSION)
 
 # ================================================================================== 8d. B11(c): locations, not records
 LOC = [  # (id, domain word, street, postcode); the words are coined (git grep -ic: 0 tracked files each)

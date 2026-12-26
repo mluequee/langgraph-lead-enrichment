@@ -117,7 +117,7 @@ def result(decision, code=None, undecided=None, **change):
          "tests": {t: {"result": tests[t], "note": "quote"} for t in TESTS}, "operating": operating,
          "site": "own", "reads": [page()], "chars_cut": 0, "read_failed": False, "model_error": None,
          "usage": {"model": MODEL, "input_tokens": 9000, "output_tokens": 1500, "usd": 0.03,
-                   "prompt_version": "qualify-1"}, "address_differs": False, "dropped": {}}
+                   "prompt_version": "qualify-1"}, "address_differs": False, "dropped": {}, "dropped_claims": []}
     return {**r, **change}
 
 
@@ -553,7 +553,7 @@ def _(m):
     return stopped(score(m, "base", out=other), "score_qualify") and stopped(score(m, "base", out=tracked), "ValueError")
 
 
-@scenario("stop: scoring needs schema 2, and a version 1 file is not migrated")
+@scenario("stop: scoring needs schema 3, and a version 1 file is not migrated")
 def _(m):
     before = file_bytes(DB1)
     return stopped(score(m, "base", db=DB1), "schema version 1") and file_bytes(DB1) == before
@@ -593,7 +593,7 @@ def new_keys_path():
     return os.path.join(SD, f"keys{_k[0]}.txt")
 
 
-@scenario("write-keys: the 45 sample keys in draw order, from a version 1 and a version 2 file, neither changed")
+@scenario("write-keys: the 45 sample keys in draw order, from a version 1 and a version 3 file, neither changed")
 def _(m):
     ok = []
     for db in (DB1, DB):
@@ -637,7 +637,7 @@ try:
     e2e_db.migrate(_c, target=1)
     fx.overture_run(_c, SPECS, "overture-r1", "2026-12-11T00:00:00Z")
     _c.close()
-    check("setup: a version 2 and a version 1 database", tables(DB)[0] == 2 and tables(DB1)[0] == 1)
+    check("setup: a version 3 and a version 1 database", tables(DB)[0] == 3 and tables(DB1)[0] == 1)
     DB_FRAME = os.path.join(TMP, "frame.db")
     shutil.copyfile(DB, DB_FRAME)
     _c = e2e_db.connect(DB_FRAME)
@@ -839,7 +839,7 @@ try:
          "return usd or 0.0", "cost: an unknown cost"),
         ("a stored text passed on", "return value if value in known or (isinstance(value, str) and pattern.fullmatch(value)) else OTHER",
          "return value", "output: a code that is not known"),
-        ("any schema version accepted", "if version not in versions:", "if False:", "stop: scoring needs schema 2"),
+        ("any schema version accepted", "if version not in versions:", "if False:", "stop: scoring needs schema 3"),
         ("the database migrated",       # last: it changes the version 1 file
          'conn = sqlite3.connect("file:" + urllib.parse.quote(os.path.abspath(path).replace("\\\\", "/")) + "?mode=ro", uri=True)',
          "conn = e2e_db.open_db(path)", "write-keys: the 45 sample keys"),

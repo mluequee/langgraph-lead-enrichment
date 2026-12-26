@@ -7,7 +7,7 @@ sections 6, 8 and 11). Offline and read-only: no request, no model call, and the
 
 Scoring, each step a hard stop (exit 2) before the next one starts: the output folder must be new; the worksheet and
 sample.json are hashed and compared with the freeze file before any row is read; the freeze file must be a version 2 one
-(C13); the database must have schema 2; sample.json's own hash and the frame hash; the labels, through the freeze tool's
+(C13); the database must have schema 3; sample.json's own hash and the frame hash; the labels, through the freeze tool's
 reader; 19, 21 and 5 truth labels; the run's rows are exactly the sample's leads.
 
 System call: what the stored intake and qualify decisions say, never the lead's final status or route, which a later

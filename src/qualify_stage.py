@@ -19,7 +19,8 @@ Stops. SpendCapReached at the cap and AccountRefused when the model API refuses 
 run. They are RunStop, not an Exception, so the graph's error handler does not see them: the lead stays unfinished and the
 one resume runs it again. Every other failed call is a failed model call of that lead (C9).
 
-Stored: excerpts, hashes, outcomes and URLs, never a page. No error of this module holds page text.
+Stored: excerpts, hashes, outcomes and URLs, never a page. No error of this module holds page text. A dropped claim is stored
+with its quote and drop reason (C21), in graph_results.qualify_json and the run's checkpoint only: never evidence, never shown.
 
 Commands (Part 6; counts only on the console):
     venv\\Scripts\\python src\\qualify_stage.py --smoke --i-accept-cost        one model call on a built-in invented page
@@ -204,7 +205,9 @@ def to_result(d: Decision, site: SiteRead, answer: ModelAnswer, lead: LeadFacts)
             "read_failed": d.read_failed, "model_error": answer.error,
             "usage": {"model": u.model, "input_tokens": u.input_tokens, "output_tokens": u.output_tokens, "usd": u.usd,
                       "prompt_version": qualify_model.PROMPT_VERSION},
-            "address_differs": d.address_differs, "dropped": dict(d.dropped)}
+            "address_differs": d.address_differs, "dropped": dict(d.dropped),
+            "dropped_claims": [{"type": c.type, "status": c.status, "person": c.person, "page_id": c.page_id, "quote": c.quote,
+                                "reason": why} for c, why in d.dropped_claims]}
 
 
 def _in_thread(fn, *args):

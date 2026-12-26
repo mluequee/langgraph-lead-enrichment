@@ -40,7 +40,7 @@ import lead_state
 import source_match
 from source_overture import canonical_json
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
@@ -143,9 +143,41 @@ _SCHEMA_V1 = [
         BEGIN SELECT RAISE(ABORT, 'place_id is already in leads.place_id'); END""",
 ]
 
+# Phase 3b (C22): the review queue, one row per run and needs_review lead, and the reviewer's decisions, append only and
+# apart from graph_results. src/review_queue.py reads and writes both.
+_SCHEMA_V3 = [
+    """CREATE TABLE review_queue(
+        graph_run_id TEXT NOT NULL,
+        lead_key TEXT NOT NULL,
+        reason_codes_json TEXT NOT NULL,
+        proven_json TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        link TEXT,
+        link_kind TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(graph_run_id, lead_key),
+        FOREIGN KEY(graph_run_id, lead_key) REFERENCES graph_results(graph_run_id, lead_key))""",
+    """CREATE TABLE review_decisions(
+        id INTEGER PRIMARY KEY,
+        graph_run_id TEXT NOT NULL,
+        lead_key TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('qualified','not_qualified','cannot_tell')),
+        reason_code TEXT,
+        evidence_type TEXT,
+        evidence_date TEXT,
+        reviewer TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        FOREIGN KEY(graph_run_id, lead_key) REFERENCES review_queue(graph_run_id, lead_key))""",
+    """CREATE TRIGGER review_decisions_no_update BEFORE UPDATE ON review_decisions
+        BEGIN SELECT RAISE(ABORT, 'review_decisions is append-only'); END""",
+    """CREATE TRIGGER review_decisions_no_delete BEFORE DELETE ON review_decisions
+        BEGIN SELECT RAISE(ABORT, 'review_decisions is append-only'); END""",
+]
+
 # version -> statements that take the schema from version-1 to version. Append only; never edit a shipped entry.
 MIGRATIONS = {1: _SCHEMA_V1,
-              2: ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"]}       # phase 3: the qualify result
+              2: ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"],       # phase 3: the qualify result
+              3: _SCHEMA_V3}
 
 
 class SchemaVersionError(RuntimeError):
