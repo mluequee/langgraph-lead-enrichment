@@ -11,10 +11,11 @@ disabled, configuration locked.
 
 Converter (row_to_lead): one raw Overture row -> lead_key 'ovt:<id>', SourceFields in lead_state shape (value,
 source 'overture', source_url, retrieved_at, source_text) for business_name, address, city, region, postal_code,
-phone, website, and socials by platform. A delivered value is the raw source value (lists: element 0 in Overture's
+phone, website, email, and socials by platform. A delivered value is the raw source value (lists: element 0 in Overture's
 order); source_text is the canonical JSON of the raw sub-record it came from (for lists, the whole list). Normalized
-forms appear only in `keys` (phone_e164 and root_domain from EVERY list item, via source_match). Emails are not
-converted (phase 4 decides their use; the pull file keeps the column). Rulings of 2026-12-11.
+forms appear only in `keys` (phone_e164 and root_domain from EVERY list item, via source_match). The email
+value is the first one that is not blank; the contact stage reads all of them from its source text (Appendix D, D2(b)).
+Rulings of 2026-12-11.
 
 Nothing in this module prints a business name; pull() prints counts only.
 """
@@ -304,6 +305,10 @@ def row_to_lead(row, release, retrieved_at):
         fields["phone"] = field(phones[0], list(phones))
     if _first(websites):
         fields["website"] = field(websites[0], list(websites))
+    emails = row.get("emails") or []
+    first_email = next((e for e in emails if _text(e)), None)
+    if first_email:                                      # Appendix D, D2(b): the contact stage checks every one of them
+        fields["email"] = field(first_email, list(emails))
 
     socials = {}
     for u in socials_raw:

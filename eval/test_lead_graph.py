@@ -336,7 +336,7 @@ check("schema: a lead_key that does not match its source is refused",
       raises(lambda: ls.initial_state("gpl:X", "overture")) and raises(lambda: ls.initial_state("ovt:", "overture"))
       and raises(lambda: ls.initial_state("abc", "fixture")) and raises(lambda: ls.initial_state("ovt:X", "web")))
 check("schema: an unknown source field or field source is refused",
-      raises(lambda: ls.initial_state("ovt:X", "overture", fields={"email": ls.source_field()}))
+      raises(lambda: ls.initial_state("ovt:X", "overture", fields={"emails": ls.source_field()}))
       and raises(lambda: ls.source_field("x", "google_maps")))
 
 # ---- 2. graph shape ----------------------------------------------------------------------------------------
@@ -360,8 +360,9 @@ check("shape: every node and the error handler is async",
                                                    lead_graph.make_qualify_node(lambda state: None))))
 check("shape: building twice works (a fresh builder each call)", lead_graph.build_lead_graph() is not g)
 specs = g.builder.nodes
-check("shape: owner timeout 900 s, qualify 180 s, other nodes 30 s, no retry policy",
-      {s: specs[s].timeout.run_timeout for s in ls.STAGES} == {**dict.fromkeys(ls.STAGES, 30), "owner": 900, "qualify": 180}
+check("shape: owner timeout 900 s, qualify and contact 180 s, other nodes 30 s, no retry policy",
+      {s: specs[s].timeout.run_timeout for s in ls.STAGES} == {**dict.fromkeys(ls.STAGES, 30), "owner": 900, "qualify": 180,
+                                                                       "contact": 180}
       and all(specs[s].retry_policy is None for s in specs))
 
 

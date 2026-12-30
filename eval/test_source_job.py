@@ -444,10 +444,11 @@ lead = so.row_to_lead(CONV_ROW, RELEASE, RETRIEVED)
 URL = "s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/#id=fx-conv-1"
 check("convert: lead_key ovt:<id>, overture id and release",
       lead["lead_key"] == "ovt:fx-conv-1" and lead["overture_id"] == "fx-conv-1" and lead["overture_release"] == RELEASE)
-check("convert: fields are business_name, address, city, region, postal_code, phone, website",
-      set(lead["fields"]) == {"business_name", "address", "city", "region", "postal_code", "phone", "website"})
-check("convert: no email field and no email value anywhere in the output (phase 4 decides)",
-      "email" not in json.dumps(lead).lower() and CONV_ROW["emails"][0] not in json.dumps(lead))
+check("convert: fields are business_name, address, city, region, postal_code, phone, website, email",
+      set(lead["fields"]) == {"business_name", "address", "city", "region", "postal_code", "phone", "website", "email"})
+check("convert: the email field is the record's address and stands nowhere else in the output (Appendix D, D2(b))",
+      lead["fields"]["email"]["value"] == CONV_ROW["emails"][0] and CONV_ROW["emails"][0] not in json.dumps(
+          {**lead, "fields": {k: v for k, v in lead["fields"].items() if k != "email"}}))
 _all = list(lead["fields"].values()) + list(lead["socials"].values())
 check("convert: every field has source 'overture', the decision 18 URL and the retrieval date",
       all(f["source"] == "overture" and f["source_url"] == URL and f["retrieved_at"] == RETRIEVED for f in _all))

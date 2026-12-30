@@ -9,3 +9,5 @@ duckdb==2.0.1
 phonenumbers==9.0.45
 tldextract==5.4.0
 rapidfuzz==3.14.7
+# Phase 4 contact: mail-server lookups (Appendix D, D4). Approved 2026-12-30.
+dnspython==2.9.2

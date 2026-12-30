@@ -27,7 +27,7 @@ class SourceField(TypedDict):
     source_text: str | None            # the text the value was read from
 
 
-SOURCE_FIELDS = ("business_name", "address", "city", "region", "postal_code", "phone", "website")
+SOURCE_FIELDS = ("business_name", "address", "city", "region", "postal_code", "phone", "website", "email")
 
 
 def source_field(value=None, source=None, source_url=None, retrieved_at=None, source_text=None) -> SourceField:
@@ -183,6 +183,7 @@ class LeadState(TypedDict):
     postal_code: SourceField
     phone: SourceField
     website: SourceField
+    email: SourceField                # phase 4: the first address of the Overture record; its source text holds them all
     socials: dict[str, SourceField]
     place_id: str | None
     overture_id: str | None
@@ -193,7 +194,7 @@ class LeadState(TypedDict):
     intake: dict | None                # {decision: keep|skip, reasons: [skip codes], flags: [flag codes]} (B12)
     qualify: QualifyResult | None
     owner: OwnerOutput | None
-    contact: dict | None               # phase 4
+    contact: dict | None               # phase 4: src/contact_stage.py lists its keys
     route: str | None
     reason_codes: Annotated[list[str], operator.add]
     stage_status: Annotated[dict[str, StageStatus], merge_dicts]

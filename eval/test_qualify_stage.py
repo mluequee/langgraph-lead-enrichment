@@ -69,7 +69,7 @@ check("migration: entry 1 is the shipped text",
 check("migration: entry 2 adds one column and nothing else",
       e2e_db.MIGRATIONS.get(2) == ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"])
 check("migration: entry 3 only creates, and names no older table but graph_results as a reference",
-      e2e_db.SCHEMA_VERSION == 3 and len(e2e_db.MIGRATIONS.get(3, ())) == 4
+      e2e_db.SCHEMA_VERSION == 4 and len(e2e_db.MIGRATIONS.get(3, ())) == 4
       and all(re.match(r"CREATE (TABLE|TRIGGER) review_", s) for s in e2e_db.MIGRATIONS[3])
       and not re.search(r"\b(leads|lead_fields|source_runs|frame_members|option_c_links|qualify_json)\b",
                         " ".join(e2e_db.MIGRATIONS[3])))
@@ -99,29 +99,31 @@ _before = dump(_c)
 check("migration: setup, a version 1 file with rows", e2e_db.schema_version(_c) == 1 and len(_before["graph_results"]) == 3)
 _c.close()
 _c = tmp_db("old.db")
-check("migration: opening a version 1 file takes it to 3, every old row unchanged", e2e_db.schema_version(_c) == 3
+check("migration: opening a version 1 file takes it to 4, every old row unchanged", e2e_db.schema_version(_c) == 4
       and dump(_c) == {**_before, **EMPTY})
 _cols = [r[1] for r in _c.execute("PRAGMA table_info(graph_results)")]
-check("migration: qualify_json is the last column and NULL on every old row", _cols[-1] == "qualify_json"
-      and [r[0] for r in _c.execute("SELECT qualify_json FROM graph_results")] == [None] * 3)
+check("migration: qualify_json and contact_json are the last columns and NULL on every old row",
+      _cols[-2:] == ["qualify_json", "contact_json"]
+      and [tuple(r) for r in _c.execute("SELECT qualify_json, contact_json FROM graph_results")] == [(None, None)] * 3)
 _schema = _c.execute("SELECT group_concat(sql) FROM sqlite_master").fetchone()[0]
 _c2 = tmp_db("old.db")
-check("migration: a second open changes nothing", e2e_db.schema_version(_c2) == 3 and dump(_c2) == {**_before, **EMPTY}
+check("migration: a second open changes nothing", e2e_db.schema_version(_c2) == 4 and dump(_c2) == {**_before, **EMPTY}
       and _c2.execute("SELECT group_concat(sql) FROM sqlite_master").fetchone()[0] == _schema)
 _new = tmp_db("new.db")
-check("migration: a new file starts at 3 with the same columns", e2e_db.schema_version(_new) == 3
+check("migration: a new file starts at 4 with the same columns", e2e_db.schema_version(_new) == 4
       and [r[1] for r in _new.execute("PRAGMA table_info(graph_results)")] == _cols)
-# ---- version 2 (the phase 3 result) to 3
+# ---- version 2 (the phase 3 result) to 4
 _c = e2e_db.connect(os.path.join(TMP, "v2.db"))
 e2e_db.migrate(_c, target=2)
 fx.overture_run(_c, [fx.spec(1), fx.spec(2)], "overture-r1", "2026-12-11T00:00:00Z")
-e2e_db.write_graph_result(_c, "g2", {"lead_key": "ovt:fx0001", "status": "needs_review", "route": "needs_review", "intake": None,
-                                     "qualify": {"decision": "unsure", "dropped": {"quote": 1}}})
+_c.execute(f"INSERT INTO graph_results({GR_COLS}, qualify_json) VALUES ('g2', 'ovt:fx0001', 'needs_review', 'needs_review', "
+           "'null', '[]', '{}', 'c', 'd', ?)", (json.dumps({"decision": "unsure", "dropped": {"quote": 1}}),))
 
 
 def whole(conn):
-    """Every row of every table of version 2, all columns."""
-    return {n: [tuple(r) for r in conn.execute(f"SELECT * FROM {n} ORDER BY 1, 2")] for n in (
+    """Every row of every table of version 2, all columns that version had."""
+    return {n: [tuple(r) for r in conn.execute(
+        f"SELECT {GR_COLS + ', qualify_json' if n == 'graph_results' else '*'} FROM {n} ORDER BY 1, 2")] for n in (
         "source_runs", "leads", "lead_fields", "frame_members", "option_c_links", "graph_results")}
 
 
@@ -130,20 +132,20 @@ check("migration: setup, a version 2 file with leads and a graph result", e2e_db
       and len(_before2["leads"]) == 2 and len(_before2["graph_results"]) == 1)
 _c.close()
 _c = tmp_db("v2.db")
-check("migration: opening a version 2 file takes it to 3 and keeps every older row, all columns",
-      e2e_db.schema_version(_c) == 3 and whole(_c) == _before2)
+check("migration: opening a version 2 file takes it to 4 and keeps every older row, all columns",
+      e2e_db.schema_version(_c) == 4 and whole(_c) == _before2)
 check("migration: the review tables start empty: an older run is not queued afterwards",
       [_c.execute(f"SELECT count(*) FROM {n}").fetchone()[0] for n in EMPTY] == [0, 0])
-_c = e2e_db.connect(os.path.join(TMP, "v4.db"))
+_c = e2e_db.connect(os.path.join(TMP, "v5.db"))
 e2e_db.migrate(_c)
-_c.execute("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'")
+_c.execute("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'")
 _c.close()
 try:
-    e2e_db.open_db(os.path.join(TMP, "v4.db"))
+    e2e_db.open_db(os.path.join(TMP, "v5.db"))
     _refused = False
 except e2e_db.SchemaVersionError:
     _refused = True
-check("migration: a version 4 file is refused", _refused)
+check("migration: a version 5 file is refused", _refused)
 
 # ============================================================================================ 2. evidence check (C12)
 QUOTE = "Our barbers are here six days a week"
@@ -730,11 +732,11 @@ check("count-sites: runs on a version 1 file and leaves every byte as it was", _
       and os.listdir(_AREA_DIR) == ["e2e.db"])
 e2e_db.open_db(_v1).close()
 _rc, _text, _exc = cli(_COUNT, data_dir=_AREA_DIR, transport=Net(), resolve=Net.resolve)
-check("count-sites: runs on a version 3 file", _exc is None and _rc == 0 and "readable 1" in _text)
+check("count-sites: runs on a version 4 file", _exc is None and _rc == 0 and "readable 1" in _text)
 _c = e2e_db.connect(_v1)
-_c.execute("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'")
+_c.execute("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'")
 _c.close()
-check("count-sites: a version 4 file is refused", cli(_COUNT, data_dir=_AREA_DIR)[0] == 2)
+check("count-sites: a version 5 file is refused", cli(_COUNT, data_dir=_AREA_DIR)[0] == 2)
 _empty = os.path.join(TMP, "nothing")
 check("count-sites: no database is refused and none is created", cli(_COUNT, data_dir=_empty)[0] == 2
       and not os.path.exists(_empty))

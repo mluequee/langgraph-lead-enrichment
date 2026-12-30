@@ -40,7 +40,7 @@ import lead_state
 import source_match
 from source_overture import canonical_json
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
@@ -177,7 +177,8 @@ _SCHEMA_V3 = [
 # version -> statements that take the schema from version-1 to version. Append only; never edit a shipped entry.
 MIGRATIONS = {1: _SCHEMA_V1,
               2: ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"],       # phase 3: the qualify result
-              3: _SCHEMA_V3}
+              3: _SCHEMA_V3,
+              4: ["ALTER TABLE graph_results ADD COLUMN contact_json TEXT"]}       # phase 4: the contact result
 
 
 class SchemaVersionError(RuntimeError):
@@ -510,19 +511,20 @@ def state_to_rows(state):
 
 
 def write_graph_result(conn, graph_run_id, state, finished_at=None, own_transaction=True):
-    """Store a lead's final graph state under (graph_run_id, lead_key). qualify_json is NULL for a lead with no qualify
-    result (the stub, an intake skip, a failed node). A repeat of the same pair is refused
+    """Store a lead's final graph state under (graph_run_id, lead_key). qualify_json and contact_json are NULL for a
+    lead with no such result (the stub, an intake skip, a failed node). A repeat of the same pair is refused
     (sqlite3.IntegrityError). own_transaction=False writes inside the caller's transaction() (e2e_run writes a
     whole graph run in one transaction)."""
     with transaction(conn) if own_transaction else contextlib.nullcontext():
         conn.execute(
             "INSERT INTO graph_results(graph_run_id, lead_key, status, route, intake_json, reason_codes_json, "
-            "stage_status_json, code_commit, finished_at, qualify_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "stage_status_json, code_commit, finished_at, qualify_json, contact_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (graph_run_id, state["lead_key"], state.get("status"), state.get("route"),
              canonical_json(state.get("intake")), canonical_json(list(state.get("reason_codes") or [])),
              canonical_json(dict(state.get("stage_status") or {})), state.get("code_commit"),
              finished_at or now_utc(),
-             None if state.get("qualify") is None else canonical_json(state["qualify"])))
+             *(None if state.get(k) is None else canonical_json(state[k]) for k in ("qualify", "contact"))))
 
 
 # ----------------------------------------------------------------------------------------------- frames
@@ -730,4 +732,40 @@ def qualify_evidence_check(conn, graph_run_id, lead_keys=None, quiet=False):
         stored = [json.loads(r["qualify_json"]) for r in rows if r["qualify_json"] is not None]
         print(f"qualify evidence check: leads {len(rows)}   with a result {len(stored)}   entries checked "
               f"{sum(len(q.get('evidence') or []) for q in stored)}   failures {failures}")
+    return failures
+
+
+def _contact_failures(contact_json, stage_status_json):
+    """Appendix D, D3 and D-G3 for one lead: how many things in its stored contact result cannot be shown."""
+    if contact_json is None:
+        return 1 if json.loads(stage_status_json or "{}").get("contact") == "ok" else 0
+    c = json.loads(contact_json)
+    pages = {r.get("final_url") or r.get("url") for r in c["reads"] if r.get("outcome") == "read" and r.get("matches_lead")}
+    failures = int([x["address"] for x in c["candidates"] if x["status"] == "delivered"]
+                   != ([] if c["delivered"] is None else [c["delivered"]]))
+    for x in c["candidates"]:
+        failures += not x["finds"]
+        for f in x["finds"]:
+            ok = field_evidence_ok({"value": f["published"], "source_url": f["url"], "retrieved_at": f["retrieved_at"],
+                                    "source_text": f["source_text"]}) and f["published"].strip().lower() == x["address"]
+            ok = ok and (f["url"] in pages if f["source"] == "site" else bool(f["release"] and f["license"]))
+            failures += not ok
+    return failures
+
+
+def contact_evidence_check(conn, graph_run_id, lead_keys=None, quiet=False):
+    """The field evidence check over every address stored by the contact stage in a graph run, whatever its status. Also a
+    failure: an address shown under another one, a site address from a page that was not read or does not show the shop,
+    an Overture address without release or license, a delivered address that is not the one delivered candidate, a stage
+    that ran with nothing stored. Returns the failure count; prints one counts-only line unless quiet."""
+    rows = conn.execute("SELECT lead_key, stage_status_json, contact_json FROM graph_results WHERE graph_run_id = ?",
+                        (graph_run_id,)).fetchall()
+    if lead_keys is not None:
+        wanted = set(lead_keys)
+        rows = [r for r in rows if r["lead_key"] in wanted]
+    failures = sum(_contact_failures(r["contact_json"], r["stage_status_json"]) for r in rows)
+    if not quiet:
+        stored = [json.loads(r["contact_json"]) for r in rows if r["contact_json"] is not None]
+        print(f"contact evidence check: leads {len(rows)}   with a result {len(stored)}   addresses checked "
+              f"{sum(len(c['candidates']) for c in stored)}   failures {failures}")
     return failures
