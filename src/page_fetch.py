@@ -11,6 +11,13 @@ credential is ever sent. No JavaScript is run.
 Outcomes of one page: "read", "failed" (C9), "missing" (a linked page that answers 404 or 410) and "not_permitted" (it
 redirects to a listed platform).
 
+Email addresses (Appendix D, D4) are collected beside the page text and are never part of it, so qualify sees exactly what
+it saw before. page_emails(page) gives what was read of one page: addresses in the visible text, behind mailto: links and
+in the business's own structured data, in reading order, each with a short piece of the page that holds it. They are given
+as published; the checks, the tag and the choice of one address belong to the contact stage. An address counts as hidden
+from automated readers when it is nowhere written out in the page source (character references, percent codes, split by
+tags), is replaced by a protection service, or is spelled in words or brackets. Hidden ones are only counted.
+
 Page content is data only. Nothing here prints or logs, and no exception message is built from a URL or page text.
 
 Limits
@@ -19,6 +26,9 @@ Limits
 - A platform on neither list is not recognized (C1 says so too).
 - A host name is resolved once for the address check and again by the HTTP library. A name server that changes its
   answer in between could get past the check.
+- An address that only a script writes is not on the page as read, so it is neither collected nor counted. The count of
+  hidden addresses is approximate: "cuts @ example.com" in a sentence counts as one, and a protected address shown twice
+  counts twice, because telling them apart would mean decoding them.
 - The time budget is checked between requests and between body reads. A name lookup, or a server that sends its headers
   very slowly, can run past it.
 """
@@ -53,6 +63,9 @@ FETCH_BUDGET_S = 60.0             # all requests of one lead
 MAX_CHARS_PER_LEAD = 30_000       # C1
 MAX_LINKED_PAGES = 4              # C1
 MAX_VALUE_CHARS = 300             # a longer heading or structured-data value is not a short field
+MAX_EMAIL_CHARS = 254             # RFC 5321
+MAX_PAGE_EMAILS = 100             # one per address and place; the rest of a longer list is not looked at
+EMAIL_EXCERPT_CHARS = 300         # D3
 
 # C1, the not-read list. eval/test_page_fetch.py holds it to the committed text.
 NOT_READ_DOMAINS: frozenset[str] = frozenset("""
@@ -102,6 +115,15 @@ class RawResponse:
 
 
 @dataclass(frozen=True)
+class PageEmail:
+    """One address as published on one page (D4). An address found in two places is given once for each."""
+    address: str
+    place: str                                   # "text" | "mailto" | "structured"
+    at: int | None                               # where it, or its link, stands in PageText.visible
+    source_text: str                             # D3: a short piece of the page that holds the address
+
+
+@dataclass(frozen=True)
 class PageText:
     """The parts of one page. tel_phones holds the numbers behind the page's tel: links ("Call" buttons). They are for
     the C2 phone match only and are never a quote: they are not page text under C1, so they are left out of visible,
@@ -115,6 +137,8 @@ class PageText:
     visible: str
     links: tuple[tuple[str, str], ...]           # (absolute url, link text)
     tel_phones: tuple[str, ...]                  # C2 phone match only, never a quote
+    emails: tuple[PageEmail, ...] = ()           # the whole page, uncut; page_emails() applies the C1 limit
+    hidden_emails: int = 0                       # D4: counted on the whole page, not decoded
 
 
 @dataclass(frozen=True)
@@ -348,14 +372,15 @@ def _one_line(text):
 
 
 class _PageParser(HTMLParser):
-    """Collects visible text, title, og:site_name, headings, links, tel: numbers and raw JSON-LD blocks. Open tags are kept on a stack,
-    so a dropped block that is never closed ends with its parent."""
+    """Collects visible text, title, og:site_name, headings, links, tel: numbers, mailto: links and raw JSON-LD blocks. Open
+    tags are kept on a stack, so a dropped block that is never closed ends with its parent."""
 
     def __init__(self, base_url):
         super().__init__(convert_charrefs=True)
         self.base, self.title, self.site_name = base_url, None, ""
         self.parts, self.headings, self.links, self.blocks = [], [], [], []
         self.tels = {}                                   # number in E.164, or as given when it has none -> as given
+        self.mails, self.protected = [], 0               # [href, first part, end part] of visible mailto: links
         self._stack, self._open = [], Counter()          # stack of (tag, "drop" | "hide" | "")
         self._skips = Counter()                          # how many open tags drop or hide their content
         self._after_end = False                          # an inline tag has just ended, with no text since
@@ -410,6 +435,8 @@ class _PageParser(HTMLParser):
             elif tag in HEADING_TAGS:
                 self._heading = len(self.parts)
         kind = self._skip_kind(tag, attrs)
+        if not kind and not self._skips["hide"] and not self._skips["drop"]:
+            self._add_mail(tag, attrs)
         self._stack.append((tag, kind))
         self._open[tag] += 1
         self._skips[kind] += 1
@@ -445,9 +472,20 @@ class _PageParser(HTMLParser):
         if re.search(r"[0-9]", number) and len(number) <= MAX_VALUE_CHARS:
             self.tels.setdefault(source_match.norm_phone(number) or number, number)
 
+    def _add_mail(self, tag, attrs):
+        """A mailto: link, or an address a protection service has replaced. A protected word inside a protected link is
+        the same address."""
+        href = (attrs.get("href") or "").strip() if tag == "a" else ""
+        if href[:7].lower() == "mailto:":
+            self.mails.append([href, len(self.parts), None])
+        elif _PROTECTED_LINK in href or ("data-cfemail" in attrs and _PROTECTED_LINK not in (self._link or ("",))[0]):
+            self.protected += 1
+
     def _close_link(self):
         if self._link is None:
             return
+        if self.mails and self.mails[-1][2] is None:
+            self.mails[-1][2] = len(self.parts)
         (href, start), self._link = self._link, None
         url, text = self._absolute(href), _one_line("".join(self.parts[start:]))
         if url is None:
@@ -522,41 +560,149 @@ def _addresses(v):
     return out
 
 
-def _structured(blocks):
-    """(names, phones, addresses) of the business nodes in the JSON-LD blocks, without repeats. Read like
-    source_option_c: a top-level object, a list, or an @graph; nothing nested deeper."""
-    names, phones, addresses = {}, {}, {}
+def _nodes(blocks):
+    """The nodes of the JSON-LD blocks. Read like source_option_c: a top-level object, a list, or an @graph; nothing nested
+    deeper."""
     for block in blocks:
         try:
             doc = json.loads(block, strict=False)
         except (ValueError, RecursionError):
             continue
-        nodes = []
         for top in doc if isinstance(doc, list) else [doc]:
             if isinstance(top, dict):
                 graph = top.get("@graph")
-                nodes += [top, *(graph if isinstance(graph, list) else [graph])]
-        for node in nodes:
-            if isinstance(node, dict) and {re.sub(r"^https?://schema\.org/", "", t)
-                                           for t in _strings(node.get("@type"))} & BUSINESS_TYPES:
-                names.update(dict.fromkeys(_strings(node.get("name"))))
-                phones.update(dict.fromkeys(_strings(node.get("telephone"))))
-                addresses.update(dict.fromkeys(_addresses(node.get("address"))))
+                yield from (n for n in (top, *(graph if isinstance(graph, list) else [graph])) if isinstance(n, dict))
+
+
+def _business_nodes(blocks):
+    for node in _nodes(blocks):
+        if {re.sub(r"^https?://schema\.org/", "", t) for t in _strings(node.get("@type"))} & BUSINESS_TYPES:
+            yield node
+
+
+def _structured(blocks):
+    """(names, phones, addresses) of the business nodes, without repeats."""
+    names, phones, addresses = {}, {}, {}
+    for node in _business_nodes(blocks):
+        names.update(dict.fromkeys(_strings(node.get("name"))))
+        phones.update(dict.fromkeys(_strings(node.get("telephone"))))
+        addresses.update(dict.fromkeys(_addresses(node.get("address"))))
     return tuple(names), tuple(phones), tuple(addresses)
+
+
+# ------------------------------------------------------------------------------------ email addresses (D4)
+
+_PROTECTED_LINK = "/cdn-cgi/l/email-protection"          # Cloudflare's; the word shown in its place has data-cfemail
+# Every repeat is bounded and no address starts inside a longer run of address characters: a hostile page stays cheap,
+# and an address is never cut to a shorter one that belongs to someone else.
+_LOCAL = r"(?<![\w.+%&@-])\w[\w.+%&'-]{0,63}"
+_LABEL = r"[\w-]{1,63}"
+_EMAIL_RE = re.compile(rf"{_LOCAL}@(?:{_LABEL}\.){{1,8}}[^\W\d_]{{2,63}}(?!\w)")
+_AT = r"(?: ?[\[({<] ?(?:at|@) ?[\])}>] ?| @ |@)"
+_DOT = r"(?: ?[\[({<] ?(?:dot|\.) ?[\])}>] ?| dot |\.)"
+_SPELLED_RE = re.compile(rf"{_LOCAL}(?:{_AT}{_LABEL}(?:{_DOT}{_LABEL}){{1,7}}| at {_LABEL}(?: dot {_LABEL}){{1,7}})(?!\w)",
+                         re.I)
+
+
+def _recipients(value):
+    """The addresses of a mailto: link or an email value, as published. Bad syntax is kept for the free checks to count."""
+    out = []
+    for part in re.split("[,;]", unquote(re.sub(r"^\s*mailto:/*", "", value, flags=re.I).split("?")[0])):
+        named = re.search("<([^<>]*)>", part)
+        part = _one_line(named[1] if named else part)
+        if part.strip("@") and "@" in part and len(part) <= MAX_EMAIL_CHARS:
+            out.append(part)
+    return out
+
+
+def _structured_emails(blocks):
+    """The email values of the business nodes and of their contact points."""
+    out = []
+    for node in _business_nodes(blocks):
+        points = node.get("contactPoint")
+        for holder in (node, *(points if isinstance(points, list) else [points])):
+            if isinstance(holder, dict):
+                out += [a for v in _strings(holder.get("email")) for a in _recipients(v)]
+    return out
+
+
+def _places_in_text(parts, starts, visible):
+    """For each start (an index into parts, rising): the index in visible of the first character shown from there on.
+    Counted in characters that are not spaces, the only ones _lines keeps one for one."""
+    wanted, shown, i = [], 0, 0
+    for start in starts:
+        for part in parts[i:start]:
+            shown += len("".join(_INVISIBLE_RE.sub("", part).split()))
+        i = start
+        wanted.append(shown)
+    solid = [k for k, c in enumerate(visible) if not c.isspace()] if wanted else []
+    return [solid[n] if n < len(solid) else len(visible) for n in wanted]
+
+
+def _around(text, start, length):
+    """A piece of text of at most EMAIL_EXCERPT_CHARS with the address in the middle."""
+    side = (EMAIL_EXCERPT_CHARS - length) // 2
+    return text[max(0, start - side):start + length + side].strip()
+
+
+def _emails(p, visible, source):
+    """(addresses in reading order, number of hidden ones). source is the page as sent, in lower case: an address that is
+    not written out in it was hidden, whatever the parser made of it."""
+    found = [(m.start(), 0, m[0], None) for m in _EMAIL_RE.finditer(visible) if len(m[0]) <= MAX_EMAIL_CHARS]
+    places = _places_in_text(p.parts, [m[1] for m in p.mails], visible)
+    found += [(at, 1, a, mail) for at, mail in zip(places, p.mails) for a in _recipients(mail[0])]
+    found.sort(key=lambda x: x[:2])
+    found += [(None, 2, a, None) for a in _structured_emails(p.blocks)]
+    first = {}
+    for at, rank, address, mail in found:
+        first.setdefault((address.lower(), rank), (at, address, mail))
+    emails, hidden = [], set()
+    for (_, rank), (at, address, mail) in list(first.items())[:MAX_PAGE_EMAILS]:
+        if address.lower() in source:
+            if rank == 0:
+                text = _around(visible, at, len(address))
+            elif rank == 1:
+                text = f'{_one_line("".join(p.parts[mail[1]:mail[2]]))[:120]} <mailto:{address}>'.strip()
+            else:
+                text = f'"email": "{address}"'
+            emails.append(PageEmail(address, ("text", "mailto", "structured")[rank], at, text))
+        else:
+            hidden.add(address.lower())
+    spelled = {m[0].lower() for m in _SPELLED_RE.finditer(visible) if re.search(r"[ \[({<]", m[0])}
+    return tuple(emails), len(hidden) + len(spelled) + p.protected
+
+
+def page_emails(page: "PageRead") -> tuple[PageEmail, ...]:
+    """The addresses on what was read of a page (D2(a)): none for a page that was not read or was cut to nothing, and none
+    that stands past the C1 character limit. Page identity (C2) is the caller's to check."""
+    if page.outcome != "read" or not page.text:
+        return ()
+    visible, full = page.page.visible, len(page_text(page.page))
+    if len(page.text) < full:
+        limit = len(page.text) - (full - len(visible))
+        kept = []
+        for e in page.page.emails:
+            if e.place == "text" and e.at + len(e.address) <= limit:
+                kept.append(replace(e, source_text=_around(visible[:limit], e.at, len(e.address))))
+            elif e.place == "structured" or (e.place == "mailto" and e.at < limit):
+                kept.append(e)
+        return tuple(kept)
+    return page.page.emails
 
 
 def extract_text(body: bytes, base_url: str, content_type: str = "") -> PageText:
     """The parts of one page that C1 allows. Never raises on page content."""
-    p = _PageParser(base_url)
+    p, source = _PageParser(base_url), _decode(body, content_type)
     try:
-        p.feed(_decode(body, content_type))
+        p.feed(source)
         p.close()
     except (AssertionError, ValueError, IndexError):     # hostile markup: keep what came before it
         pass
     p.finish()
     names, phones, addresses = _structured(p.blocks)
-    return PageText(p.title or "", p.site_name, names, phones, addresses, p.heading_texts(), _lines("".join(p.parts)),
-                    tuple(p.links), tuple(p.tels.values()))
+    visible = _lines("".join(p.parts))
+    return PageText(p.title or "", p.site_name, names, phones, addresses, p.heading_texts(), visible, tuple(p.links),
+                    tuple(p.tels.values()), *_emails(p, visible, source.lower()))
 
 
 def page_text(page: PageText) -> str:
