@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run.
 
 ---
 
@@ -660,10 +660,24 @@ Overture rule: after the run, if precision of the Overture-only addresses is bel
 
 D12. One run and its cost. Order: this appendix committed; both sheets filled and frozen; the scorer committed; one dev run; one scoring; recorded as measured. The section 10 rule of one resume applies. Cap: $0 and 40 Hunter credits, the test call included. If Hunter's free plan does not allow the verifier through its API, the run stops and Marvin decides. No rule or number here changes to pass a gate. For Nashville, D2 to D9 apply as frozen at the section 9 tag; D9(d) does not change section 7, where a not determined shop stays in N and cannot be a success.
 
+## Amendment 2026-12-30: D13 (opt-out answers from the verifier)
+
+Disclosure. This amendment was written after the email labels were frozen and their counts known, and before any Hunter call and any contact run. Reason: Hunter's documentation says that an address answered with HTTP 451 belongs to someone who asked for their data not to be processed. D7 has no row for it, so it would have counted as "no answer" and been delivered. No gate and no label changes.
+
+D13. Opt-out answers (adds a row to the D7 table; HTTP 451 no longer counts as "no answer" there).
+
+| Address | Hunter's answer | Result |
+|---|---|---|
+| Any | HTTP 451 | withheld, reason "claimed" |
+
+Such an address is never delivered, exported or used later. The next best candidate is then checked, as after `invalid`. For conflicts (D5) it counts like any other withheld address.
+
+Limit: the address stays in the git-ignored ledger of Hunter calls, so that it is not asked again, and in source data already stored.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
-- **D. Contact (phase 4):** see the amendment of 2026-12-26.
+- **D. Contact (phase 4):** see the amendments of 2026-12-26 and 2026-12-30.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
