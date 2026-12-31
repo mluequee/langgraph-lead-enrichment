@@ -2,7 +2,7 @@
 graph_results. Counts only on the console.
 
     venv\\Scripts\\python src\\e2e_run.py --area charlotte_dev [--keys-file <path>] [--graph-run-id <id>] [--owner stub]
-        [--qualify stub] [--contact stub]
+        [--qualify stub] [--contact stub] [--verifier stub]
 
 --area          required; a registered area (source_areas.AREAS) only.
 --keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's frame
@@ -15,7 +15,12 @@ graph_results. Counts only on the console.
 --qualify       stub (default, $0, no request) or live: reads each lead's own website and makes one model call for it
                 (protocol Appendix C). live needs --i-accept-cost too.
 --contact       stub (default, no request) or live: reads each lead's own website and asks for the mail servers of the
-                domains found (protocol Appendix D). $0, no model, no verifier.
+                domains found (protocol Appendix D). $0, no model.
+--verifier      stub (default, no call) or hunter: Hunter checks the address each lead would get (D7). Needs --contact live
+                and --i-accept-cost. At most 40 credits for the area, over all its runs and the test call: the ledger is
+                <area data folder>/hunter_checks.jsonl. At the cap no more calls are made and the run goes on. A key or plan
+                that Hunter refuses stops the run like a refused model account. An address on the ledger whose owner opted
+                out (D13) is withheld in every --contact live run, also without --verifier hunter.
 --spend-cap     USD, for --qualify live only; default 4.00 and never above it (C14). It covers the qualify model calls,
                 not --owner live. The amounts go to <checkpoints>/<id>.spend.txt, so a resume keeps the total. At the
                 cap the run stops with counts and exit 2 and writes no row; the one --resume continues it, and it needs
@@ -25,7 +30,7 @@ graph_results. Counts only on the console.
                 --graph-run-id of a run whose checkpoint file exists and that has NO graph_results rows, and
                 --resume-reason "<text>" (letters, digits, spaces, '.', ',' and '-'; 5 to 120 characters, starting with a
                 letter or digit). The same key selection as the first run is required: its key count and frame hash
-                (<checkpoints>/<id>.keys.txt, written when the run started) must match, and so must --contact. One line goes to
+                (<checkpoints>/<id>.keys.txt, written when the run started) must match, and so must --contact and --verifier. One line goes to
                 <checkpoints>/<id>.resume.txt (created exclusively, before the run continues): a second resume of the
                 same id is refused. lead_graph.run_leads(resume=True) then skips finished leads, continues unfinished
                 ones from their checkpoint and runs leads with no checkpoint fresh.
@@ -62,6 +67,7 @@ import paths               # noqa: E402
 paths.disable_tracing()                    # before anything loads the keys or imports graph (protocol C24)
 import contact_stage       # noqa: E402
 import e2e_db              # noqa: E402
+import hunter_verify       # noqa: E402
 import lead_graph          # noqa: E402
 import lead_state          # noqa: E402
 import owner_node          # noqa: E402
@@ -191,7 +197,8 @@ def contact_lines(states):
     results = [s["contact"] for s in states if s.get("contact")]
     first = [r["candidates"][0] for r in results if r["delivered"] is not None]
     reasons = {status: collections.Counter(c["reason"] for r in results for c in r["candidates"] if c["status"] == status)
-               for status in ("held", "dropped")}
+               for status in ("withheld", "held", "dropped")}
+    checks = [c["verifier"] for r in results for c in r["candidates"] if c["verifier"]]
     sites = collections.Counter(r["site"] for r in results)
     return [
         f"contact live: delivered {len(first)}   none {len(results) - len(first)}   no result {len(states) - len(results)}",
@@ -199,7 +206,11 @@ def contact_lines(states):
         "contact delivered by tag: " + _counted(collections.Counter(c["tag"] for c in first)),
         f"contact conflicts {sum(r['conflict'] for r in results)}   alternates "
         f"{sum(c['status'] == 'alternate' for r in results for c in r['candidates'])}   notices "
-        f"{sum('notice' in r['not_ready'] for r in results)}   email-ready 0 (no verifier yet)",
+        f"{sum('notice' in r['not_ready'] for r in results)}   email-ready {sum(r['email_ready'] for r in results)}",
+        "contact not email-ready: " + _counted(collections.Counter(x for r in results for x in r["not_ready"])),
+        "contact verifier: " + _counted(collections.Counter(
+            c["status"] if c["outcome"] == "answered" else c["outcome"] for c in checks)),
+        "contact withheld: " + _counted(reasons["withheld"]),
         "contact held: " + _counted(reasons["held"]),
         "contact dropped: " + _counted(reasons["dropped"]),
         f"contact sites: own {sites['own']}   none {sites['none']}   not permitted {sites['not_permitted']}   hidden "
@@ -219,9 +230,10 @@ def build_parser():
     p.add_argument("--graph-run-id", dest="graph_run_id", default=None)
     p.add_argument("--owner", choices=("stub", "live"), default="stub")
     p.add_argument(COST_FLAG, dest="accept_cost", action="store_true",
-                   help="required with --owner live and with --qualify live: each spends money on every lead it runs")
+                   help="required with --owner live, --qualify live and --verifier hunter: each spends money or credits")
     p.add_argument("--qualify", choices=("stub", "live"), default="stub")
     p.add_argument("--contact", choices=("stub", "live"), default="stub")
+    p.add_argument("--verifier", choices=("stub", "hunter"), default="stub")
     p.add_argument("--spend-cap", dest="spend_cap", type=float, default=qualify_stage.MAX_SPEND_CAP_USD,
                    help="USD for the model calls of --qualify live (default and maximum 4.00); not for --owner live")
     p.add_argument("--resume", action="store_true",
@@ -243,11 +255,12 @@ def _not_traced():
 
 
 def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_options=None,
-         contact_options=None):
+         contact_options=None, hunter_send=None):
     """CLI entry. The other arguments are test hooks (the CLI has none of them): data_dir replaces the area's data
     folder, owner_runner replaces the stub runner (it is never used with --owner live), make_client builds the model
     client of --qualify live, qualify_options are extra arguments of its runner (transport, resolve, today),
-    contact_options the same for --contact live (and make_mail)."""
+    contact_options the same for --contact live (and make_mail),
+    hunter_send replaces the request to Hunter."""
     args = build_parser().parse_args(argv)
     if args.owner == "live" and not args.accept_cost:
         return stop(f"--owner live needs {COST_FLAG} (the real owner stage spends money on every lead). "
@@ -259,6 +272,9 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
     if not qualify_stage.RESERVE_USD <= args.spend_cap <= qualify_stage.MAX_SPEND_CAP_USD:      # NaN fails this too
         return stop(f"--spend-cap must be between {qualify_stage.RESERVE_USD:.2f} (one call) and "
                     f"{qualify_stage.MAX_SPEND_CAP_USD:.2f}. Nothing was done.")
+    verify, key = args.verifier == "hunter", None
+    if verify and not (args.contact == "live" and args.accept_cost):
+        return stop(f"--verifier hunter needs --contact live and {COST_FLAG} (it uses Hunter credits). Nothing was done.")
     if args.resume_reason is not None and not args.resume:
         return stop("--resume-reason goes with --resume only. Nothing was done.")
     if args.resume:
@@ -286,6 +302,11 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             client = qualify_stage.live_client(make_client)
         except Exception:
             return stop("the model client could not be built. Leads run 0, model calls 0. Nothing was written.")
+
+    if verify:
+        key = hunter_verify.load_key()
+        if not key:
+            return stop(f"{hunter_verify.KEY_VAR} is not set. No call was made. Nothing was written.")
 
     conn = e2e_db.open_db(path)
     try:
@@ -326,7 +347,7 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             return stop("no leads to run. Nothing was written.")
         manifest, mp = keys_manifest_text(keys), keys_manifest_path(folder, graph_run_id)
         if args.contact == "live":
-            manifest += "contact: live\n"
+            manifest += "contact: live\n" + "verifier: hunter\n" * verify
         if args.resume:
             try:
                 with open(mp, encoding="utf-8") as fh:
@@ -335,7 +356,7 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
                 return stop("--resume: the interrupted run's key manifest is missing, so its key selection cannot be "
                             "checked. Nothing was written.")
             if stored != manifest:
-                return stop("--resume: the key selection (key count or frame hash) or --contact differs from the "
+                return stop("--resume: the key selection (key count or frame hash) or --contact or --verifier differs from the "
                             "interrupted run's. Nothing was written.")
         elif os.path.exists(mp):
             return stop("a key manifest for this graph run id already exists; use a new id. Nothing was written.")
@@ -354,8 +375,15 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
                 return stop(f"{spend_line(meter, args.spend_cap)}: no room for another call. Give a higher --spend-cap "
                             f"(never above {qualify_stage.MAX_SPEND_CAP_USD:.2f}). Nothing was written.")
             q_runner = qualify_stage.LiveQualifyRunner(meter, client, **(qualify_options or {}))
-        c_runner = contact_stage.LiveContactRunner(**(contact_options or {})) if args.contact == "live" \
-            else contact_stage.StubContactRunner()
+        verifier, c_runner = None, contact_stage.StubContactRunner()
+        if args.contact == "live":               # the ledger is read without a verifier too: it knows who opted out (D13)
+            try:
+                checks = hunter_verify.CheckLog(hunter_verify.log_path(folder))
+            except ValueError:
+                return stop("the Hunter ledger of this area could not be read. Nothing was written.")
+            if verify:
+                verifier = hunter_verify.HunterVerifier(checks, key, hunter_send, (contact_options or {}).get("today"))
+            c_runner = contact_stage.LiveContactRunner(verifier=verifier, claimed=checks.claimed, **(contact_options or {}))
         code_commit = source_job.git_commit()
         states = [e2e_db.lead_to_state(conn, k, graph_run_id, code_commit) for k in keys]
         try:
@@ -377,8 +405,12 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             n = asyncio.run(lead_graph.checkpoint_counts(keys, cp))
             print(f"leads {len(keys)}   finished {n['finished']}   unfinished {n['unfinished']}   not started "
                   f"{n['not_started']}")
-            print(spend_line(meter, args.spend_cap))
+            if live:
+                print(spend_line(meter, args.spend_cap))
+            if verify:
+                print(hunter_verify.credit_line(verifier.log))
             return stop(("the spend cap was reached" if isinstance(e, qualify_stage.SpendCapReached) else
+                         f"Hunter refused the account ({e})" if isinstance(e, hunter_verify.HunterRefused) else
                          "the model API refused the account (sign-in or billing)")
                         + ". 0 graph_results rows were written; "
                         + ("this was the one resume, no resume is left." if args.resume else
@@ -409,7 +441,7 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
     if live:
         print("\n".join([*qualify_lines(finals), spend_line(meter, args.spend_cap)]))
     if args.contact == "live":
-        print("\n".join(contact_lines(finals)))
+        print("\n".join([*contact_lines(finals), *([hunter_verify.credit_line(verifier.log)] if verify else [])]))
     print("status: " + "   ".join(f"{k} {n}" for k, n in sm["status"].items()))
     print(f"graph_results rows written {written}")
     print(f"review queue rows written {queued}")

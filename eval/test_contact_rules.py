@@ -340,7 +340,7 @@ MUTATIONS = [   # (name, old, new, a scenario label that must change)
     ("other domains pass", 'return "held", "other_domain"', 'return "deliverable", ""', "domain: any other domain"),
     ("Overture first", "0 if c.source == SITE else 1", "0 if c.source != SITE else 1", "delivery: a site address goes before"),
     ("conflict ignored", "conflict = bool(site and overture)", "conflict = False", "conflict: the site and Overture"),
-    ("notice ignored", "any(f.notice for f in d.delivered.finds)", "False", "ready: conflict, notice"),
+    ("notice ignored", "any(f.notice for f in c.finds)", "False", "ready: conflict, notice"),
 ]
 
 

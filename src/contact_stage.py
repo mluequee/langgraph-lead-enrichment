@@ -3,16 +3,22 @@ the email field of its Overture record are checked, tagged, and at most one is c
 mail_lookup and contact_rules together and shapes what is stored (D3). It holds no rule of its own.
 
 LiveContactRunner is what the graph's contact node calls. For one lead: read the site (C1), keep the pages that show this
-shop (C2), collect their addresses, add Overture's, decide. No model and no paid call; the only requests are the shop's own
-pages and one mail-server question per domain. The verifier (D7) is not part of it yet, so no address is email-ready.
+shop (C2), collect their addresses, add Overture's, decide. No model; the requests are the shop's own
+pages, one mail-server question per domain and, only when a verifier is passed in, Hunter's check of the address that would
+be delivered (D7, src/hunter_verify.py). Without a verifier no address is email-ready. claimed tells it which addresses are
+known to be opted out (D13), with or without a verifier.
 
 Stored, in graph_results.contact_json and the run's checkpoint only (git-ignored files):
   delivered          the delivered address or None
   conflict           D5
-  not_ready          contact_rules.ready_blockers: what keeps the lead from being email-ready
-  candidates         address, status, reason, tag, source, sources, webmail, finds; the delivered one first. finds: published,
+  email_ready        D8, on the day of the run; a check counts for 30 days, so a later stage must ask again
+  not_ready          contact_rules.ready_blockers: what keeps the address from being email-ready
+  candidates         address, status, reason, tag, source, sources, webmail, verifier, finds; the delivered one first. finds: published,
                      source, place, url, retrieved_at, source_text, and beside and notice for a page, release and license for
-                     Overture. The first find is the one to show.
+                     Overture. The first find is the one to show. verifier: Hunter's status, check fields and dates (D3), or
+                     None when it was not asked.
+  An address withheld as claimed (D13) is stored without the address and without finds, and is cut out of the source text
+                     of the lead's other addresses. It stays in Hunter's ledger and in the lead's source fields only.
   site, reads        as in the qualify result: the pages asked for, never their text
   hidden_emails      D4: addresses hidden from automated readers, on this shop's pages
   other_shop_emails  addresses on pages that do not show this shop; not used
@@ -28,8 +34,10 @@ No exception of this module holds an address or page text.
 import asyncio
 import datetime as _dt
 import json
+import re
 
 import contact_rules
+import e2e_db
 import evidence
 import mail_lookup
 import page_fetch
@@ -87,14 +95,36 @@ def _find_record(f, state):
     return {**out, "beside": f.beside, "notice": f.notice}
 
 
-def to_result(d, site, lead, state, other) -> dict:
+def _cut_out(addresses):
+    """text -> the same text without these addresses (D13); a longer address that contains one stays."""
+    if not addresses:
+        return lambda text: text
+    found = re.compile(r"(?<!\w)(?<!\w[.+'&-])(?:" + "|".join(map(re.escape, addresses)) + r")(?![\w-]|\.\w)", re.I)
+    return lambda text: found.sub("[removed]", text)
+
+
+def _evidence_ok(d, state):
+    """D8's first condition, by the check that also runs over the stored rows."""
+    if d.delivered is None:
+        return True
+    f = _find_record(d.delivered.evidence, state)
+    return e2e_db.field_evidence_ok({**f, "value": f["published"], "source_url": f["url"]})
+
+
+def to_result(d, site, lead, state, other, today) -> dict:
     ours = [p for p in site.pages if qualify_rules.was_read(p) and qualify_rules.page_matches_lead(p, lead)]
+    clean = _cut_out([c.address for c in d.candidates if c.reason == "claimed"])
+
+    def finds(c):
+        return [{**r, "source_text": clean(r["source_text"])} for r in (
+            _find_record(f, state) for f in (c.evidence, *(x for x in c.finds if x is not c.evidence)))]
+    not_ready = contact_rules.ready_blockers(d, today, _evidence_ok(d, state))
     return {"delivered": d.delivered.address if d.delivered else None, "conflict": d.conflict,
-            "not_ready": contact_rules.ready_blockers(d),
-            "candidates": [{"address": c.address, "status": c.status, "reason": c.reason, "tag": c.tag, "source": c.source,
+            "email_ready": not not_ready, "not_ready": not_ready,
+            "candidates": [{"address": None if c.reason == "claimed" else c.address, "status": c.status, "reason": c.reason, "tag": c.tag, "source": c.source,
                             "sources": list(c.sources), "webmail": contact_rules.is_webmail(c.address),
-                            "finds": [_find_record(f, state)
-                                      for f in (c.evidence, *(x for x in c.finds if x is not c.evidence))]}
+                            "verifier": c.check,
+                            "finds": [] if c.reason == "claimed" else finds(c)}
                            for c in d.candidates],
             "site": site.site, "reads": [qualify_stage._page_record(p, lead) for p in site.pages],
             "hidden_emails": sum(p.page.hidden_emails for p in ours), "other_shop_emails": other}
@@ -110,13 +140,15 @@ class StubContactRunner:
 
 
 class LiveContactRunner:
-    """Reads the lead's website and asks for the mail servers of the domains found. Costs nothing."""
+    """Reads the lead's website and asks for the mail servers of the domains found. Costs nothing, unless a verifier
+    (hunter_verify.HunterVerifier) is passed in. claimed: address -> the ledger's opt-out record or None (D13)."""
     mode = "live"
     is_stub = False
 
-    def __init__(self, transport=None, today: _dt.date | None = None, resolve=None, make_mail=mail_lookup.MailLookup):
+    def __init__(self, transport=None, today: _dt.date | None = None, resolve=None, make_mail=mail_lookup.MailLookup,
+                 verifier=None, claimed=None):
         self.transport, self.resolve = transport or page_fetch.http_get, resolve
-        self.today, self.make_mail = today, make_mail
+        self.today, self.make_mail, self.verifier, self.claimed = today, make_mail, verifier, claimed
 
     async def __call__(self, state) -> dict:
         try:
@@ -126,8 +158,12 @@ class LiveContactRunner:
 
     def _run(self, state):
         website, lead, owner = qualify_stage._value(state, "website"), qualify_stage.lead_facts(state), owner_name(state)
-        site = page_fetch.read_site(website, (self.today or _dt.date.today()).isoformat(), self.transport,
-                                    resolve=self.resolve)
+        today = self.today or _dt.date.today()
+        site = page_fetch.read_site(website, today.isoformat(), self.transport, resolve=self.resolve)
         finds, other = site_finds(site, lead, owner)
         d = contact_rules.decide(finds + overture_finds(state), contact_rules.own_domain(website), owner, self.make_mail())
-        return to_result(d, site, lead, state, other)
+        if self.claimed is not None:
+            d = contact_rules.withhold_claimed(d, self.claimed)
+        if self.verifier is not None:
+            d = contact_rules.verify_delivery(d, self.verifier.start())
+        return to_result(d, site, lead, state, other, today)

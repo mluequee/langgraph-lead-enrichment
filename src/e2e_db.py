@@ -744,6 +744,9 @@ def _contact_failures(contact_json, stage_status_json):
     failures = int([x["address"] for x in c["candidates"] if x["status"] == "delivered"]
                    != ([] if c["delivered"] is None else [c["delivered"]]))
     for x in c["candidates"]:
+        if x["reason"] == "claimed":                     # D13: the address must not be here
+            failures += x["address"] is not None or bool(x["finds"])
+            continue
         failures += not x["finds"]
         for f in x["finds"]:
             ok = field_evidence_ok({"value": f["published"], "source_url": f["url"], "retrieved_at": f["retrieved_at"],
@@ -756,7 +759,7 @@ def _contact_failures(contact_json, stage_status_json):
 def contact_evidence_check(conn, graph_run_id, lead_keys=None, quiet=False):
     """The field evidence check over every address stored by the contact stage in a graph run, whatever its status. Also a
     failure: an address shown under another one, a site address from a page that was not read or does not show the shop,
-    an Overture address without release or license, a delivered address that is not the one delivered candidate, a stage
+    an Overture address without release or license, an opted-out address (D13) that is still held, a delivered address that is not the one delivered candidate, a stage
     that ran with nothing stored. Returns the failure count; prints one counts-only line unless quiet."""
     rows = conn.execute("SELECT lead_key, stage_status_json, contact_json FROM graph_results WHERE graph_run_id = ?",
                         (graph_run_id,)).fetchall()

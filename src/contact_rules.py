@@ -1,10 +1,13 @@
-"""The contact rules (protocol Appendix D, D4 to D6, and the parts of D8 known before the verifier). No request, no model.
+"""The contact rules (protocol Appendix D, D4 to D8 and D13). No request, no model: the mail-server lookup and the verifier are
+passed in.
 
 decide(finds, own, owner, mail) takes every address found for one lead and gives each one status:
   dropped    bad_syntax, placeholder, designer_or_platform, no_mail_server                            (D4(a))
   held       other_domain, lookup_failed: for review, not delivered                                   (D4(b))
   delivered  at most one per lead                                                                     (D5)
   alternate  passed the same checks but was not chosen; stored, not scored                            (D5)
+  withheld   by verify_delivery: the verifier called it invalid or disposable                         (D7)
+             claimed: its owner asked for their data not to be processed (HTTP 451)                   (D13)
 The checks run in that order. An address is compared in lower case and trimmed (section 6), so one address found in several
 places is one candidate with all its finds.
 
@@ -12,12 +15,14 @@ Readings of Appendix D made here, where its text leaves room:
 - Own domain: the root domain of the website on file, when C1 calls it a site of its own. With no such website only a
   webmail address can be delivered.
 - A lookup that fails is reported only when the domain itself is fine; another domain is held for that reason first.
-- Conflict: the delivered address is not one that both sources give. An address held for review still counts as given; a
-  dropped one does not.
+- Conflict: the delivered address is not one that both sources give. An address held for review or withheld still counts as
+  given; a dropped one does not.
 - Owner name in the address: a whole word of the part before the @ equals the owner's first, last or goes-by name, or that
   part has one of the usual joined forms (first+last, initial+last, last+initial, first+initial). The domain is not looked
   at. "Beside it on the page": the full name within BESIDE_CHARS characters on the same line, or on the line right before
   or after.
+- Opted out (D13): an address known to be claimed from an earlier check is withheld wherever it turns up again, also as an
+  alternate, held for review or dropped, and also in a run that asks no verifier (withhold_claimed).
 - Notice: a sentence that forbids sharing, collecting or copying the page's own addresses, putting them on a list or using
   them for marketing. A promise about the visitor's address ("we never share your email") is not a notice, and neither is
   ordinary text that happens to speak of e-mail and of giving or sharing something. When a sentence does not say whose
@@ -26,16 +31,18 @@ Readings of Appendix D made here, where its text leaves room:
 The lists come from general knowledge and were not taken from the shops of any sample. A platform or designer on no list is
 still held for review by the domain check, unless it writes from a webmail address: that one cannot be recognized.
 """
+import datetime as _dt
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import page_fetch
 import source_match
 
 SITE, OVERTURE = "site", "overture"
 BESIDE_CHARS = 100
+CHECK_DAYS = 30                                  # D8
 
 # ------------------------------------------------------------------------------------------------ the committed lists
 
@@ -111,8 +118,9 @@ class Candidate:
     address: str                                 # lower case, trimmed
     finds: tuple[Find, ...]
     tag: str                                     # "owner" | "shop"
-    status: str                                  # "delivered" | "alternate" | "held" | "dropped"
-    reason: str                                  # "" unless held or dropped
+    status: str                                  # "delivered" | "alternate" | "withheld" | "held" | "dropped"
+    reason: str                                  # "" unless withheld, held or dropped
+    check: dict | None = None                    # D7: hunter_verify's record, when it was asked
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -340,19 +348,81 @@ def decide(finds: Sequence[Find], own: str | None, owner: dict | None, mail: Cal
     chosen = [Candidate(c.address, c.finds, c.tag, "alternate" if i else "delivered", "") for i, c in enumerate(good)]
     candidates = tuple(chosen + [c for c in checked if c.status != "deliverable"])
 
+    return Decision(candidates, _conflict(candidates))
+
+
+def _conflict(candidates):
     given = [c for c in candidates if c.status != "dropped"]
     site, overture = ({c.address for c in given if s in c.sources} for s in (SITE, OVERTURE))
-    agreed = {chosen[0].address} if chosen else site
+    agreed = {c.address for c in candidates if c.status == "delivered"} or site
     conflict = bool(site and overture) and not agreed & site & overture
-    return Decision(candidates, conflict)
+    return conflict
 
 
-def ready_blockers(d: Decision) -> list[str]:
-    """D8, what keeps the lead from being email-ready. Never empty before the verifier (D7) has run. The evidence condition
-    is e2e_db.contact_evidence_check's."""
-    if d.delivered is None:
+# ------------------------------------------------------------------------------------------------ D7, the verifier's answer
+
+def verifier_result(address: str, check: dict) -> str:
+    """The D7 table: "passes", "does_not_pass" (delivered in both cases) or "withheld". check: hunter_verify's record."""
+    if check["outcome"] == "claimed":                    # D13
+        return "withheld"
+    status = check["status"] if check["outcome"] == "answered" else None
+    if status in ("invalid", "disposable"):
+        return "withheld"
+    if status == "webmail" or check["webmail"] is True or is_webmail(address):
+        passes = status in ("valid", "webmail") and check["smtp_check"] is True and check["block"] is False
+    else:
+        passes = status == "valid"
+    return "passes" if passes else "does_not_pass"
+
+
+def withhold_claimed(d: Decision, claimed: Callable[[str], dict | None]) -> Decision:
+    """D13: every address known to be opted out is withheld before anything is asked; the next in delivery order takes its
+    place. claimed: address -> hunter_verify's record of that answer, or None."""
+    known = {c.address: check for c in d.candidates if (check := claimed(c.address))}
+    if not known:
+        return d
+    rest = [c for c in d.candidates if c.address not in known]
+    good = [replace(c, status="alternate" if i else "delivered")
+            for i, c in enumerate(c for c in rest if c.status in ("delivered", "alternate"))]
+    candidates = (*good, *(replace(c, status="withheld", reason="claimed", check=known[c.address])
+                           for c in d.candidates if c.address in known),
+                  *(c for c in rest if c.status not in ("delivered", "alternate")))
+    return Decision(candidates, _conflict(candidates))
+
+
+def verify_delivery(d: Decision, verify: Callable[[str], dict]) -> Decision:
+    """D7: the address that would be delivered is checked. A withheld one is not delivered; the next in delivery order then
+    would be, and is checked in its turn. An alternate is never checked."""
+    good = [c for c in d.candidates if c.status in ("delivered", "alternate")]
+    withheld = []
+    for i, c in enumerate(good):
+        check = verify(c.address)
+        if verifier_result(c.address, check) != "withheld":
+            good = [replace(c, status="delivered", check=check), *good[i + 1:]]
+            break
+        withheld.append(replace(c, status="withheld", reason=check["status"] or check["outcome"], check=check))
+    else:
+        good = []
+    candidates = (*good, *withheld, *(c for c in d.candidates if c.status in ("withheld", "held", "dropped")))
+    return Decision(candidates, _conflict(candidates))
+
+
+def ready_blockers(d: Decision, today: _dt.date | None = None, evidence_ok: bool = True) -> list[str]:
+    """D8: what keeps the delivered address from being email-ready on this day; empty means it is. A check counts for
+    CHECK_DAYS days from the day Hunter made it: Hunter may answer with a check of its own that is up to a month old."""
+    c = d.delivered
+    if c is None:
         return ["nothing_delivered"]
     out = ["conflict"] if d.conflict else []
-    if any(f.notice for f in d.delivered.finds):
+    if any(f.notice for f in c.finds):
         out.append("notice")
-    return out + ["not_verified"]
+    if not evidence_ok:
+        out.append("evidence")
+    if c.check is None:
+        return out + ["not_verified"]
+    if verifier_result(c.address, c.check) != "passes":
+        return out + ["not_passed"]
+    day = min(x for x in (c.check["checked_on"], c.check["verified_on"]) if x)
+    if ((today or _dt.date.today()) - _dt.date.fromisoformat(day)).days > CHECK_DAYS:
+        out.append("check_too_old")
+    return out

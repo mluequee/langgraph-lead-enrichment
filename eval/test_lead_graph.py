@@ -360,9 +360,9 @@ check("shape: every node and the error handler is async",
                                                    lead_graph.make_qualify_node(lambda state: None))))
 check("shape: building twice works (a fresh builder each call)", lead_graph.build_lead_graph() is not g)
 specs = g.builder.nodes
-check("shape: owner timeout 900 s, qualify and contact 180 s, other nodes 30 s, no retry policy",
+check("shape: owner timeout 900 s, qualify 180 s, contact 300 s, other nodes 30 s, no retry policy",
       {s: specs[s].timeout.run_timeout for s in ls.STAGES} == {**dict.fromkeys(ls.STAGES, 30), "owner": 900, "qualify": 180,
-                                                                       "contact": 180}
+                                                                       "contact": 300}
       and all(specs[s].retry_policy is None for s in specs))
 
 

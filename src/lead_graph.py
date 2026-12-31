@@ -25,7 +25,7 @@ bookkeeping: score_route sends a lead that carries an error or a forced-review r
 Owner wraps the frozen Get Persons graph (src/owner_node.py); its runner is the stub unless E2E_OWNER_MODE is
 exactly 'live', or a runner is passed in.
 
-Timeouts and failures (plan P3, P4): every node has a 30 s timeout, qualify and contact 180 s, owner TimeoutPolicy(run_timeout=900); no retry
+Timeouts and failures (plan P3, P4): every node has a 30 s timeout, qualify 180 s, contact 300 s, owner TimeoutPolicy(run_timeout=900); no retry
 policy (a paid call is never retried). A node that raises or times out goes to `on_node_error`, which sets
 route=needs_review, status=error, a reason NODE_TIMEOUT:<node> or NODE_ERROR:<node>:<ExceptionType>, marks the
 stages in between 'skipped', and jumps to score_route (a score_route failure goes to crm_sync; a crm_sync failure
@@ -33,7 +33,7 @@ ends the run). A failed lead is never excluded: it counts in N (protocol section
 
 What the handler does NOT catch (verified in langgraph 1.2.10, pregel/_runner.py: a one-task step catches only
 `Exception`): a BaseException that is not an Exception (KeyboardInterrupt, SystemExit, a custom BaseException
-such as qualify_stage.RunStop: the spend cap, a refused account),
+such as qualify_stage.RunStop: the spend cap, an account refused by the model API or by Hunter),
 GraphBubbleUp control flow, cancellation from outside, and a killed process. Those are infrastructure stops: the
 run stops, and run_leads(resume=True) continues it from the checkpoint.
 
@@ -67,7 +67,7 @@ from lead_state import STAGES, LeadState                     # noqa: E402
 DEFAULT_TIMEOUT = 30.0
 OWNER_TIMEOUT = TimeoutPolicy(run_timeout=900)
 QUALIFY_TIMEOUT = TimeoutPolicy(run_timeout=180)
-CONTACT_TIMEOUT = TimeoutPolicy(run_timeout=180)
+CONTACT_TIMEOUT = TimeoutPolicy(run_timeout=300)
 DURABILITY = "sync"
 DEFAULT_CHECKPOINT_PATH = os.path.join(ROOT, "data", "e2e", "checkpoints", "lead_graph.sqlite")
 FORCED_REVIEW_REASONS = (owner_node.OWNER_GP_ERROR, "UNSURE", qualify_stage.QUALIFY_READ_FAILED)
@@ -227,7 +227,8 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualif
     qualify_runner: async callable(state) -> QualifyResult; None means the mode in E2E_QUALIFY_MODE (stub unless 'live',
     and 'live' raises ValueError: it needs a spend meter).
     contact_runner: async callable(state) -> contact result (src/contact_stage.py); None means the stub.
-    timeouts: {node name or 'default': seconds | TimeoutPolicy}, overriding 30 s, 180 s (qualify, contact) and owner's 900 s."""
+    timeouts: {node name or 'default': seconds | TimeoutPolicy}, overriding 30 s, qualify's 180 s, contact's 300 s and
+    owner's 900 s."""
     runner = owner_runner if owner_runner is not None else owner_node.runner_for_mode(os.environ.get("E2E_OWNER_MODE"))
     q_runner = qualify_runner if qualify_runner is not None else \
         qualify_stage.runner_for_mode(os.environ.get("E2E_QUALIFY_MODE"))
