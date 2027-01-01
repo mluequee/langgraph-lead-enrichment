@@ -2,7 +2,7 @@
 graph_results. Counts only on the console.
 
     venv\\Scripts\\python src\\e2e_run.py --area charlotte_dev [--keys-file <path>] [--graph-run-id <id>] [--owner stub]
-        [--qualify stub] [--contact stub] [--verifier stub]
+        [--qualify stub] [--contact stub] [--verifier stub] [--lead-set contact55]
 
 --area          required; a registered area (source_areas.AREAS) only.
 --keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's frame
@@ -11,7 +11,11 @@ graph_results. Counts only on the console.
                 area, or a repeated key, is an error.
 --graph-run-id  default graph-<UTC yyyymmddThhmmssZ>-<8 hex>. Letters, digits, '.', '_' and '-' only.
 --owner         stub (default, $0) or live. live refuses to start unless --i-accept-cost is also given; it is the
-                real Get Persons (Brave and Anthropic spend). Gemini is never touched here.
+                real Get Persons (Brave and Anthropic spend). Gemini is never touched here. saved: the owner names stored
+                in the lead set (protocol Appendix D, D6), $0; only with --lead-set.
+--lead-set      contact55: the contact dev set, <area data folder>/contact55.db (eval/make_contact_leads.py), in place of
+                e2e.db. Its results go there too; checkpoints and the Hunter ledger stay the area's. Default keys: every
+                lead of it. e2e.db is not opened.
 --qualify       stub (default, $0, no request) or live: reads each lead's own website and makes one model call for it
                 (protocol Appendix C). live needs --i-accept-cost too.
 --contact       stub (default, no request) or live: reads each lead's own website and asks for the mail servers of the
@@ -30,13 +34,14 @@ graph_results. Counts only on the console.
                 --graph-run-id of a run whose checkpoint file exists and that has NO graph_results rows, and
                 --resume-reason "<text>" (letters, digits, spaces, '.', ',' and '-'; 5 to 120 characters, starting with a
                 letter or digit). The same key selection as the first run is required: its key count and frame hash
-                (<checkpoints>/<id>.keys.txt, written when the run started) must match, and so must --contact and --verifier. One line goes to
-                <checkpoints>/<id>.resume.txt (created exclusively, before the run continues): a second resume of the
+                (<checkpoints>/<id>.keys.txt, written when the run started) must match, and so must
+                --contact, --verifier, --lead-set and --owner saved. One line goes to <checkpoints>/<id>.resume.txt (created exclusively, before the run continues): a second resume of the
                 same id is refused. lead_graph.run_leads(resume=True) then skips finished leads, continues unfinished
                 ones from their checkpoint and runs leads with no checkpoint fresh.
 
 Flow: with --qualify live build the model client first, and stop if that fails, before anything is written. Then open
-<area data folder>/e2e.db (it must exist: the sourcing job writes it; opening migrates an older schema), refuse a graph run id that already
+<area data folder>/e2e.db, or the lead set's database (it must exist: the sourcing job writes it; opening migrates an
+older schema), refuse a graph run id that already
 has graph_results rows, refuse an existing checkpoint file <area data folder>/checkpoints/<graph run id>.sqlite, build
 each lead's state with e2e_db.lead_to_state, run lead_graph.run_leads on a NEW checkpoint file, write every final
 state with e2e_db.write_graph_result inside ONE transaction (a failure mid-write rolls back: 0 rows for the graph run
@@ -81,6 +86,7 @@ EXIT_STOP = 2
 RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 RESUME_REASON_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,-]{4,119}")
 COST_FLAG = qualify_stage.COST_FLAG
+LEAD_SETS = ("contact55",)
 
 
 def new_graph_run_id():
@@ -135,6 +141,12 @@ def default_keys(conn, area_name):
 
 def area_lead_keys(conn, area_name):
     return {r[0] for r in conn.execute("SELECT lead_key FROM leads WHERE area = ?", (area_name,))}
+
+
+def saved_owners(conn):
+    """{lead_key: owner name} stored in a lead set."""
+    return {r["lead_key"]: {k: r[k] for k in ("first", "last", "goes_by")}
+            for r in conn.execute("SELECT lead_key, first, last, goes_by FROM saved_owners")}
 
 
 def summarize(states):
@@ -228,7 +240,8 @@ def build_parser():
     p.add_argument("--area", required=True)
     p.add_argument("--keys-file", dest="keys_file", default=None)
     p.add_argument("--graph-run-id", dest="graph_run_id", default=None)
-    p.add_argument("--owner", choices=("stub", "live"), default="stub")
+    p.add_argument("--owner", choices=("stub", "live", "saved"), default="stub")
+    p.add_argument("--lead-set", dest="lead_set", choices=LEAD_SETS, default=None)
     p.add_argument(COST_FLAG, dest="accept_cost", action="store_true",
                    help="required with --owner live, --qualify live and --verifier hunter: each spends money or credits")
     p.add_argument("--qualify", choices=("stub", "live"), default="stub")
@@ -265,6 +278,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
     if args.owner == "live" and not args.accept_cost:
         return stop(f"--owner live needs {COST_FLAG} (the real owner stage spends money on every lead). "
                     "Nothing was done.")
+    if args.owner == "saved" and not args.lead_set:
+        return stop("--owner saved needs --lead-set: the names are stored there. Nothing was done.")
     live = args.qualify == "live"
     if live and not args.accept_cost:
         return stop(f"--qualify live needs {COST_FLAG} (one paid model call for each lead with a website). "
@@ -292,8 +307,10 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         return stop("--graph-run-id may hold letters, digits, '.', '_' and '-' only (up to 128 characters)")
 
     folder = source_job.area_data_dir(area, data_dir)
-    path = source_job.db_path(folder)
+    path = os.path.join(folder, f"{args.lead_set}.db") if args.lead_set else source_job.db_path(folder)
     if not os.path.isfile(path):
+        if args.lead_set:
+            return stop("no database for this lead set; build it with eval/make_contact_leads.py. Nothing was written.")
         return stop("no e2e database for this area; run the sourcing job load first. Nothing was written.")
     cp, ledger = checkpoint_path(folder, graph_run_id), spend_ledger_path(folder, graph_run_id)
     client = None
@@ -338,6 +355,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             if missing:
                 return stop(f"{missing} lead key(s) in the keys file are not leads of area {area.name}. "
                             "Nothing was written.")
+        elif args.lead_set:
+            keys = sorted(area_lead_keys(conn, area.name))
         else:
             keys = default_keys(conn, area.name)
             if keys is None:
@@ -348,6 +367,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         manifest, mp = keys_manifest_text(keys), keys_manifest_path(folder, graph_run_id)
         if args.contact == "live":
             manifest += "contact: live\n" + "verifier: hunter\n" * verify
+        if args.lead_set:
+            manifest += f"lead_set: {args.lead_set}\n" + "owner: saved\n" * (args.owner == "saved")
         if args.resume:
             try:
                 with open(mp, encoding="utf-8") as fh:
@@ -356,13 +377,15 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
                 return stop("--resume: the interrupted run's key manifest is missing, so its key selection cannot be "
                             "checked. Nothing was written.")
             if stored != manifest:
-                return stop("--resume: the key selection (key count or frame hash) or --contact or --verifier differs from the "
-                            "interrupted run's. Nothing was written.")
+                return stop("--resume: the key selection (key count or frame hash) or --contact, --verifier, --lead-set or "
+                            "--owner saved differs from the interrupted run's. Nothing was written.")
         elif os.path.exists(mp):
             return stop("a key manifest for this graph run id already exists; use a new id. Nothing was written.")
 
         if args.owner == "live":
             runner = owner_node.LiveRunner()
+        elif args.owner == "saved":
+            runner = owner_node.SavedRunner(saved_owners(conn))
         else:
             runner = owner_runner if owner_runner is not None else owner_node.StubRunner()
         meter, q_runner = None, qualify_stage.StubQualifyRunner()

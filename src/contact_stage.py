@@ -12,6 +12,7 @@ Stored, in graph_results.contact_json and the run's checkpoint only (git-ignored
   delivered          the delivered address or None
   conflict           D5
   email_ready        D8, on the day of the run; a check counts for 30 days, so a later stage must ask again
+  run_day            the day the run decided on (local date)
   not_ready          contact_rules.ready_blockers: what keeps the address from being email-ready
   candidates         address, status, reason, tag, source, sources, webmail, verifier, finds; the delivered one first. finds: published,
                      source, place, url, retrieved_at, source_text, and beside and notice for a page, release and license for
@@ -120,7 +121,7 @@ def to_result(d, site, lead, state, other, today) -> dict:
             _find_record(f, state) for f in (c.evidence, *(x for x in c.finds if x is not c.evidence)))]
     not_ready = contact_rules.ready_blockers(d, today, _evidence_ok(d, state))
     return {"delivered": d.delivered.address if d.delivered else None, "conflict": d.conflict,
-            "email_ready": not not_ready, "not_ready": not_ready,
+            "email_ready": not not_ready, "not_ready": not_ready, "run_day": today.isoformat(),
             "candidates": [{"address": None if c.reason == "claimed" else c.address, "status": c.status, "reason": c.reason, "tag": c.tag, "source": c.source,
                             "sources": list(c.sources), "webmail": contact_rules.is_webmail(c.address),
                             "verifier": c.check,

@@ -164,6 +164,19 @@ class StubRunner:
         return blank_output("stub")
 
 
+class SavedRunner:
+    """Owner names of an earlier Get Persons run (protocol Appendix D, D6): no import of graph, no network, no spend.
+    owners: {lead_key: {"first", "last", "goes_by"}}; a lead that is not in it gets a blank."""
+    mode = "saved"
+    is_stub = False
+
+    def __init__(self, owners):
+        self.owners = owners
+
+    async def __call__(self, state):
+        return {**blank_output("saved"), **self.owners.get(state["lead_key"], {})}
+
+
 def guard_console(log_path=DEFAULT_LOG_PATH):
     """Remove console handlers from the `graph` logger, move the root debug log to log_path and keep Brave text out of it
     (run.guard_log). Safe to repeat.

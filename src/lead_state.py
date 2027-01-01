@@ -15,7 +15,8 @@ from typing import Annotated, Literal, NotRequired, TypedDict, get_args
 
 # ---- source fields -----------------------------------------------------------------------------------------
 
-FieldSource = Literal["overture", "option_c_site", "google_place_id", "fixture"]
+# hand_list: the hand list's own cells, in the contact dev set's database only (eval/make_contact_leads.py). e2e.db refuses it.
+FieldSource = Literal["overture", "option_c_site", "google_place_id", "fixture", "hand_list"]
 
 
 class SourceField(TypedDict):
@@ -143,13 +144,14 @@ STAGES = ("intake", "qualify", "owner", "contact", "score_route", "crm_sync")   
 StageStatus = Literal["pending", "placeholder", "ok", "skipped", "error", "timeout"]
 STAGE_STATUSES = get_args(StageStatus)
 
-LeadSource = Literal["overture", "option_c", "fixture"]
+LeadSource = Literal["overture", "option_c", "fixture", "hand_list"]
 LeadStatus = Literal["running", "ok", "needs_review", "error"]
 
 # Routes named so far. The fourth is named in Appendix E (phase 5); until then `route` is a plain str.
 ROUTES = ("email_ready", "phone_or_visit", "needs_review")
 
-LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:")}
+LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:"),
+                     "hand_list": ("gpl:",)}
 
 # Intake codes (phase 2 plan section 7; the Appendix A code each maps to is in the comment). Under protocol B12 only
 # INTAKE_CLOSED and INTAKE_BRAND skip a lead (they go in intake["reasons"] and reason_codes); the other four are

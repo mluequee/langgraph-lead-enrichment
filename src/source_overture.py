@@ -145,10 +145,16 @@ def copy_frame(con, area, source_glob, out, max_seconds=PULL_MAX_SECONDS, max_by
     """DESCRIBE, then COPY the source query's rows to <out> (parquet, zstd) through a .partial file, with time and size
     limits as eval/overture_coverage.pull. Network-free when `con` is offline_connection() and the glob is local.
 
-    Returns {"ok", "rows", "bytes", "elapsed_s", "query_sha256", "reason"}; never prints."""
-    out = Path(out)
+    Returns copy_query's result; never prints."""
     sql, params = build_query(area, source_glob)
     require_columns(con, source_glob)                       # stop before the COPY on a missing column
+    return copy_query(con, sql, params, out, max_seconds, max_bytes)
+
+
+def copy_query(con, sql, params, out, max_seconds=PULL_MAX_SECONDS, max_bytes=PULL_MAX_BYTES):
+    """COPY any query's rows to <out>, as copy_frame does. Returns {"ok", "rows", "bytes", "elapsed_s", "query_sha256",
+    "reason"}; never prints."""
+    out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".partial")
     tmp.unlink(missing_ok=True)
