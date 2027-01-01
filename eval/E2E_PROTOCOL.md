@@ -674,10 +674,18 @@ Such an address is never delivered, exported or used later. The next best candid
 
 Limit: the address stays in the git-ignored ledger of Hunter calls, so that it is not asked again, and in source data already stored.
 
+## Amendment 2027-01-01: D14 (hand row 31 is built from its name only)
+
+Disclosure. This amendment was written after the email labels were frozen and before contact55.db was built or any contact run. Known: the record sheet confirms no record for hand row 31, and the hand list holds two lines for its name, at different addresses, each with a website. No contact result for the shop has been seen. No gate and no label changes.
+
+D14. D1 gives a shop with no confirmed record the hand list's fields, which assumes one line. Hand row 31 has two, so neither is chosen: its lead holds the business name only. The dev set is therefore 44 shops with an Overture record and 11 without, where D1 says 45 and 10.
+
+Limit: both lines have a website and neither is read, so the shop's result is always blank. It cannot add to the deliveries D-G1 needs, and it counts as a miss if its label is email found.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
-- **D. Contact (phase 4):** see the amendments of 2026-12-26 and 2026-12-30.
+- **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01.
 - **E. Score and route (phase 5):** the route rule and the expected-route rule.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
