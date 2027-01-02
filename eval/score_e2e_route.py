@@ -18,8 +18,8 @@ Two parts.
          with the rule's own code: D8 is score_e2e_contact.d8_ready, as of the route day. An output is the route record or the
          review queue row. The queue row is built by src/review_queue.py and holds quotes from the shop's pages.
    E-G5  0 failures of the section 6 evidence check on the phone, address and delivered email that the rule reads, for every
-         lead, whatever its route. This is a reading of "that a route rests on", settled by Marvin on 2027-01-02, and it needs a
-         dated amendment before the replay is run. The narrow reading, only the field that decides the route, is printed beside
+         lead, whatever its route. This is the reading of "that a route rests on" that amendment E18(1) fixes.
+         The narrow reading, only the field that decides the route, is printed beside
          it and not gated.
    The route counts that E12 writes down before the replay have their own line. Other counts fail the result, not E-G3.
    E-G1, E-G2 and E-G4 are by test.
@@ -329,7 +329,7 @@ def print_replay(replay_id, s):
     print("  E-G4 by test: eval/test_score_e2e_route.py")
     print(f"  E-G5 {verdict(g5)}   evidence failures {g5['failures']} of {g5['fields']} fields: the phone, address and delivered email of "
           "every lead")
-    print("       this reading needs a dated amendment before the replay")
+    print("       this reading is fixed by amendment E18(1)")
     print(f"       narrow reading, the deciding field only: failures {g5['narrow'][0]} of {g5['narrow'][1]} fields   not gated")
     print("\n".join(DEPENDS_ON))
 

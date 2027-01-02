@@ -454,7 +454,7 @@ def replayed():
         ("replay: E-G5, both readings beside each other, the narrow one labeled and not gated",
          re.search(r"E-G5 PASS +evidence failures 0 of 20 fields", text) is not None
          and re.search(r"narrow reading[^\n]*0 of 0 fields[^\n]*not gated", text) is not None),
-        ("replay: E-G5: it says that the reading needs a dated amendment", "dated amendment" in text),
+        ("replay: E-G5: it cites the amendment that fixes the reading", "E18" in text and "needs a dated amendment" not in text),
         ("replay: how many claimed addresses were searched for", "claimed addresses searched for: 1" in text and "nothing to test" not in text),
         ("replay: E-G1, E-G2 and E-G4 are by test, each with its file", all(x in text for x in (
             "E-G1 by test", "E-G2 by test", "E-G4 by test", "eval/test_route_rules.py", "eval/test_score_e2e_route.py"))),
