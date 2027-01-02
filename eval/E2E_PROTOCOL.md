@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such.
 
 ---
 
@@ -682,10 +682,169 @@ D14. D1 gives a shop with no confirmed record the hand list's fields, which assu
 
 Limit: both lines have a website and neither is read, so the shop's result is always blank. It cannot add to the deliveries D-G1 needs, and it counts as a miss if its label is email found.
 
+## Amendment 2027-01-01 (second): D15 and Appendix E (after the phase 4 Charlotte dev result)
+
+Disclosure. This amendment was written after the phase 2, phase 3 and phase 4 Charlotte results were seen (tags `e2e-phase2-recorded`, `e2e-phase2-v2-recorded`, `e2e-phase3-recorded`, `e2e-phase3b-info` and `e2e-phase4-recorded`) and before any route was computed on a Charlotte lead. Every rule in it is therefore post-hoc for Charlotte; Nashville is the only unseen test. No gate of an earlier phase, label, source query, intake rule, qualify rule or contact rule changes. The earlier clauses it changes or adds to are listed in E13.
+
+### D15. Start of phase 5 (adds to D11 and D12)
+
+The phase 4 result and its tag stand as recorded: D-G1 FAIL 17 of 21, D-G2 FAIL 3 of 13, D-G3 and D-G4 PASS, D-G5 by test. It is not rerun and not rescored. The phase 3 result stands as recorded: Q-G1 and Q-G2 FAIL. Appendix D does not say whether the next phase may start after a failed gate. This clause says it may, with all four failures on record. Reason: the route rule is a fixed function of stored fields. It is tested on planted cases, not on the calls of qualify or contact, and it cannot repair either one.
+
+Conditions: Appendix E is committed before any route is computed on a stored or new lead. Any later result that depends on contact states D-G1 and D-G2 as failed, with their figures. Any that depends on qualify states Q-G1 and Q-G2 as failed (C23). Any that depends on the source states 25/40 = 62.5% (B12(e)). C24 is settled before any live owner run.
+
+Correction on record: the contact stage did not store the number of characters cut by the 30,000 character limit, which C1 says is recorded and counted and which D2(a) applies to contact. It is stored from commit `028e81f464b2a10e78708514301caf073340f8dd` on. The phase 4 run has no such number, so its result cannot say whether a page was cut. No rule reads the number.
+
+### Appendix E. Score and route (phase 5)
+
+Known when this was written:
+- Qualify, informational run `c-charlotte-2-info`, 44 kept leads: 0 qualified, 0 not_qualified, 1 open_not_proven, 43 unsure.
+- Contact, run `d-charlotte-1`, 55 shops: 21 addresses delivered, 17 right and 4 wrong; 17 email-ready, 14 right and 3 wrong; 4 shops skipped by the brand rule.
+- The 17 email-ready addresses by source (counted 2027-01-01 from the recorded run): Overture only 12 right and 2 wrong; site and Overture the same 2 right and 1 wrong; site only none.
+
+E1. The rule. One pure function takes the facts of a lead and returns its route, reason codes and tasks. It uses no model, no request, no clock and no database, so the same facts always give the same route. Two adapters build the facts: one from the stored lead (the system route), one from the truth labels (the expected route, E9). Both call the same function. There is no numeric score: no label exists to check one against. "Score and route" stays the name of the stage.
+
+The facts are:
+(a) failed: the lead carries an error, a stage that failed or timed out, or a Get Persons error;
+(b) fit: qualified, open_not_proven, unsure, not a fit, or no result;
+(c) email: email-ready on the route day (E5), delivered but not email-ready, none delivered, or no result;
+(d) phone: a stored source phone;
+(e) address: a stored source street address.
+A value whose source is Google counts as none (section 11). Never an input: intake flags (B12(c)); the owner name, its absence or its confidence; a reviewer's decision (C22).
+
+E2. The four routes.
+
+| Route | Meaning |
+|---|---|
+| email_ready | the lead may go on, and its address is email-ready under D8 |
+| phone_or_visit | the lead may go on and has a phone or an address, but no email-ready address |
+| needs_review | a person has to look first |
+| not_a_fit | the lead fails the fit definition of Appendix A2 |
+
+`not_a_fit` is the fourth route of the 4x4 table in section 6. It is a route, not a qualify decision.
+
+E3. Order. The first line that applies sets the route.
+
+| # | When | Route | Reason code |
+|---|---|---|---|
+| 1 | the lead failed (section 10) | needs_review | the error's code |
+| 2 | intake skipped it: permanently closed or brand present (B12(a)) | not_a_fit | the intake code |
+| 3 | qualify called it not_qualified, a closed or moved shop included | not_a_fit | the Appendix A2 code |
+| 4 | no qualify result for a lead that intake kept, or no contact result for a lead that qualify did not stop | needs_review | MISSING_RESULT and the stage |
+| 5 | qualify called it unsure (C10) | needs_review | UNSURE, and QUALIFY_READ_FAILED where C9 sets it |
+| 6 | its address is email-ready on the route day | email_ready | none |
+| 7 | it has a phone, or an address that counts under E7 | phone_or_visit | why there is no email-ready address (E6) |
+| 8 | none of the above | needs_review | NO_CONTACT_DETAILS |
+
+Codes already on the lead are kept, whatever line sets the route. A lead on needs_review ends with status needs_review, or error when it failed; a lead on any other route ends ok. An unsure lead goes to needs_review with an email-ready address too (D8).
+
+Line 2, brand: on the 55 shops the brand rule skipped 4, and all 4 are labeled email found. Marvin checked the 4 by hand on 2027-01-01: all 4 are national chains with at least 4 locations, so each fails Appendix A2, test 3. B12(a) says that the rule's eligibility rests on no observed case; these are its first observed cases. The check was made after the phase 4 result was seen. That result still counts the 4 as misses.
+
+Line 4: a missing owner result adds the code MISSING_RESULT and the stage, and does not change the route, because the owner is not an input. An owner stage that failed is a failure (line 1). A stage that was skipped on purpose (B12(a), C10) is not missing.
+
+E4. open_not_proven (C19(d)). Such a lead takes line 6, 7 or 8 exactly as a qualified lead does. It keeps the code OPEN_NOT_PROVEN and gets the check CONFIRM_OPEN on every route. No output calls it qualified or open (C19(c)).
+
+E5. Email-ready.
+(a) Only D8 makes an address email-ready. The route rule can take that away, never give it.
+(b) Route day: the day the rule is applied to the lead. It is an input, and it is stored with the route. The 30 days of D8 are counted to the route day: a check 30 days old counts, one 31 days old does not. Before any sync, phase 6 counts again to the day of the sync, and asks the Hunter ledger again for opted-out addresses (D13).
+(c) Email-ready is not proof that the address belongs to the shop. The verifier shows only that a mailbox takes mail. On Charlotte 3 of the 4 wrong deliveries were email-ready. So every lead on email_ready carries the source of its address (own site, both, or Overture only) and the check CONFIRM_EMAIL_OWNER, and every output that shows the route says this. The Overture rule of D11 is unchanged: Overture-only addresses go on being delivered.
+
+E6. An address that is not email-ready does not send a lead to needs_review. The lead takes line 7 or 8, with the reason:
+(a) delivered with a conflict, with a notice on its page, with failed evidence, without passing the verifier, never checked, or with a check that is too old: the address stays on the lead, marked not for email;
+(b) held: the address is held for review, not the lead (D4(b));
+(c) withheld as invalid or disposable;
+(d) claimed (D13): the reason code is kept, and no output or task points to the address.
+An address that is delivered under D5 but not email-ready still counts as a delivered email in section 7, condition 4.
+
+E7. Phone and address. A stored phone or a stored street address is enough for phone_or_visit. When qualify recorded that the shop's own pages show addresses and none of them is the listed one (C6), the stored address does not count for line 7, the lead gets the check CONFIRM_ADDRESS, and the stored address is not replaced. A phone counts as before.
+
+E8. Tasks. Each lead gets one main task and any number of checks, as fixed codes in the order below. No task holds message text, a subject or a recipient's name (section 0).
+
+| Main task | When |
+|---|---|
+| EMAIL | route email_ready |
+| CALL | route phone_or_visit with a phone |
+| VISIT | route phone_or_visit without a phone |
+| REVIEW | route needs_review |
+| NONE | route not_a_fit |
+
+| Check | When |
+|---|---|
+| CONFIRM_OPEN | the lead is open_not_proven |
+| CONFIRM_EMAIL_OWNER | the route is email_ready |
+| RESOLVE_EMAIL_CONFLICT | an address is delivered with a conflict |
+| CHECK_HELD_EMAIL | no address is delivered and at least one is held |
+| RECHECK_EMAIL | the delivered address was never checked, or its check is too old on the route day |
+| CONFIRM_ADDRESS | the shop's own pages show another address (E7) |
+| FIND_CONTACT | the reason is NO_CONTACT_DETAILS |
+| CHECK_DUPLICATE | set by E10 |
+
+A lead on not_a_fit gets no check except CHECK_DUPLICATE.
+
+E9. Expected route. The function of E1, applied to L2, L4, and the stored source phone and address.
+
+| Truth | Expected route |
+|---|---|
+| L2 not qualified, any reason code | not_a_fit; rows labeled DUPLICATE_ADDRESS are also reported apart (C11) |
+| L2 qualified, L4 email found | email_ready |
+| L2 qualified, L4 none public, a phone or address stored | phone_or_visit |
+| L2 qualified, L4 none public, neither stored | needs_review |
+| L2 qualified, L4 not determined | none: left out of the agreement figure and the 4x4 table, counted on its own line (section 6) |
+| L2 unsure | none: left out in the same way; where the system sent these leads is shown on its own line |
+
+(a) Inputs. Section 6 names L1, L2, L4 and the source phone. This clause adds the stored source address, because E7 uses it, and takes L1 out: L2 decides, since Appendix A2, test 4, already asks whether the shop is operating, and L2 may be qualified for a shop that is open at another address (C6). Leads with L2 qualified and L1 no or unsure are counted on their own line.
+(b) L2 unsure. Appendix A says that the system routes unsure to needs_review. That governs the system route (line 5). For the expected route section 6 governs, so such a row is left out and cannot raise the agreement.
+(c) Section 7, second denominator ("leads whose expected route is email_ready or phone_or_visit"). A lead with L2 qualified and L4 not determined is in it when a phone or address is stored, because either answer on L4 would give one of those two routes. It cannot be a success. A lead with L2 unsure has no expected route and is not in it; the number of such leads is printed beside the figure. N stays 45 in the headline.
+
+Limits, stated with every agreement figure:
+- L4 does not see the verifier. A right address that Hunter answers with `accept_all` gives phone_or_visit against an expected email_ready, and counts as a disagreement.
+- The phone and the address are the same stored fields on both sides, so a wrong one is not caught. The expected route does not see that the shop's site shows another address (E7), which can also give a disagreement.
+- A wrong address on email_ready agrees with an expected email_ready. Section 7, condition 4, catches it, not the agreement figure.
+
+E10. Duplicates (settles B12(f)(1); amends C11). A second pure function compares two leads after both have a route. It changes no route. Only records of one B6 group are compared.
+(a) Confirmed: quoted evidence on both shows the same street address (a location as C5 defines it) and both quotes come from pages of the same own root domain. The "same phone" of C11 is not used: phone numbers are never a quote and never evidence (C15, ruling 2), so it cannot be shown. A pair that shares only a phone stays unconfirmed.
+(b) A confirmed pair is delivered at most once, meaning that no more than one of its records is handed on to the sync and the report as a lead to work on. When neither record is on email_ready or phone_or_visit, neither is delivered. email_ready goes before phone_or_visit, then the lower lead_key. The other record keeps its route, is marked as a duplicate of the first and is not delivered. A record on needs_review or not_a_fit is never the one delivered.
+(c) When one record of a confirmed pair is not_qualified and the other is on email_ready or phone_or_visit, neither is delivered and both get CHECK_DUPLICATE: a quote that fails one record speaks about the same shop.
+(d) An unconfirmed pair stays two leads. Each is marked as a possible duplicate, gets CHECK_DUPLICATE and is counted (C11).
+(e) In a group of three or more, records count as one shop only when every pair among them is confirmed.
+Both records stay in N, and section 7 applies to each as written.
+Limit: a shop without a readable site of its own has no quote, so its pair is never confirmed and it can be delivered twice, marked.
+
+E11. Storage. The route, route day, reason codes, tasks, source of the address and duplicate mark are stored with the lead's graph result, in git-ignored databases only. They are stored as decided and are not worked out again by later code.
+
+E12. Dev gate (Charlotte; never applied to Nashville). No Charlotte lead set can show system route against expected route: the 45 have no L4 label, the 55 have no L1 or L2 label, and only 4 leads are in both. Section 6 sets the dev measure for this stage as a unit test per rule, and the gate follows it.
+E-G1: every planted case passes offline.
+E-G2: every possible combination of facts gives exactly one of the four routes, and it equals a table written by hand in the test.
+E-G3: 0 violations when the two stored runs `c-charlotte-2-info` and `d-charlotte-1` are replayed offline from copies. A violation is: email_ready without an address that D8 allows on the route day; a failed or unsure lead outside needs_review; an intake skip or a not_qualified lead outside not_a_fit, unless it failed; a claimed address in any output or task; an output that calls an open_not_proven lead qualified or open.
+E-G4: both adapters give the same route for the same facts.
+E-G5: 0 failures of the section 6 field evidence check on the phone, address and email that a route rests on.
+Written down before the replay: the first run must give 1 not_a_fit and 44 needs_review (contact was the stub), the second 4 not_a_fit and 51 needs_review (qualify was the stub). The replay tests safety only. It gives no accuracy figure, and none is reported from Charlotte for this stage.
+Cost: $0. No live run belongs to this appendix. The code may be corrected until the gate passes. No rule or number here changes to pass a gate.
+
+Known consequence, not tuned around: C10 sends every unsure lead to needs_review. On the Charlotte 45 that is 43 leads, and 1 more is an intake skip, so at most 1 of the 45 can reach email_ready or phone_or_visit, whatever this appendix says. The headline compound number also needs a "qualified" call (C19(f)), and there were 0. If the Nashville sites are like the Charlotte ones, the compound number will be near 0 because of qualify's coverage.
+
+E13. Earlier clauses that this amendment changes or adds to. Their text is not edited; this amendment governs (section 0).
+
+| Clause | Change |
+|---|---|
+| Section 6, "Score and route" row and "Expected route" | Changed: the stored address is added to the inputs of the expected route and L1 is taken out (E9(a)). Added: the name of the fourth route (E2) |
+| Section 7, second denominator | Added: when a lead with L4 not determined is in it, and that one with L2 unsure is not (E9(c)) |
+| Section 10, lead errors | Added: a missing stage result is treated like a failure for the route, except the owner's (E3, line 4) |
+| Appendix A, "the system routes it to needs_review" | Read: it governs the system route, not the expected route (E9(b)) |
+| B12(a) | Added: the route of a skipped lead, and the first observed cases of the brand rule (E3) |
+| B12(f)(1) | Settled by E10 |
+| C6, a different address on the page | Changed: the difference was only recorded and counted; it now keeps the stored address from counting for a visit (E7) |
+| C10 | Added: the route of a not_qualified lead (E3, line 3) |
+| C11 | Changed: a pair is confirmed by address and own domain only (E10(a)), and C11's delivery of a confirmed pair once becomes at most once: neither record is delivered when E10(c) applies or when neither is on email_ready or phone_or_visit. Added: which record is delivered |
+| C19(d) | Added: the route of an open_not_proven lead (E4) |
+| C22 | Added: a lead can be in the review queue for a missing result or for NO_CONTACT_DETAILS. Limit: the sheet has no cell for a contact that the reviewer finds |
+| D4(b), "held for review" | Read: the address is held, not the lead (E6(b)) |
+| D8 | Added: the day to which the 30 days are counted (E5(b)), and the check on who owns the address (E5(c)) |
+| D11 and D12 | Added: phase 5 may start with D-G1 and D-G2 failed (D15) |
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
-- **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01.
-- **E. Score and route (phase 5):** the route rule and the expected-route rule.
+- **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01 (D14, and D15 in the second).
+- **E. Score and route (phase 5):** see the second amendment of 2027-01-01.
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
