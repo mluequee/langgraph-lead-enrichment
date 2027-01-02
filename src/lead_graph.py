@@ -17,7 +17,13 @@ QUALIFY_READ_FAILED after a failed read (C9), goes on to owner and contact, and 
 carries OPEN_NOT_PROVEN and goes on as a qualified lead does: that code alone never sends a lead to needs_review.
 
 Phase 4: contact (src/contact_stage.py; protocol Appendix D) is the stub, contact_node, unless a runner is passed in; no
-environment setting turns it on. Its result adds no reason code and sets no route: Appendix E will.
+environment setting turns it on. Its result adds no reason code and sets no route: score_route does.
+
+Phase 5: score_route is the stub, score_route_node, unless route_today is passed in; no environment setting turns the route
+rule on. With it (src/route_stage.py; protocol Appendix E) every lead gets one of the four routes, its status follows E3 (a
+Get Persons failure ends 'error', not 'needs_review'), and what goes with the route is in `routed`. A lead that fails in or
+after score_route gets its `routed` from the error handler. What the phase 1 to 4 notes say about route None, and about what
+ends needs_review, is the stub's behavior.
 
 Phase 1: every other stage but owner is a placeholder that sets its stage status to 'placeholder'. Two of them also do
 bookkeeping: score_route sends a lead that carries an error or a forced-review reason to route 'needs_review'
@@ -61,6 +67,7 @@ import contact_stage                                         # noqa: E402
 import lead_state                                            # noqa: E402
 import owner_node                                            # noqa: E402
 import qualify_stage                                         # noqa: E402
+import route_stage                                           # noqa: E402
 import source_intake                                         # noqa: E402
 from lead_state import STAGES, LeadState                     # noqa: E402
 
@@ -168,6 +175,16 @@ async def score_route_node(state):
     return out
 
 
+def make_score_route_node(route_today):
+    """The route rule (protocol Appendix E). route_today: callable -> the route day (E5(b))."""
+    if route_today is None:
+        return score_route_node
+
+    async def score_route(state):
+        return {**route_stage.update(state, route_today()), "stage_status": {"score_route": "ok"}}
+    return score_route
+
+
 async def crm_sync_node(state):
     out = {"stage_status": {"crm_sync": "placeholder"}}
     if state.get("status") == "running":
@@ -217,9 +234,25 @@ async def on_node_error(state, error: NodeError) -> Command:
                        goto=END)
 
 
+def make_error_handler(route_today):
+    """on_node_error; with the route rule on, also the stored route of a lead that will not reach score_route again."""
+    if route_today is None:
+        return on_node_error
+
+    async def handler(state, error: NodeError) -> Command:
+        command = await on_node_error(state, error)
+        if command.goto != "score_route":
+            failed = {**state, **command.update, "reason_codes": [*state["reason_codes"], *command.update["reason_codes"]],
+                      "stage_status": lead_state.merge_dicts(state["stage_status"], command.update.get("stage_status"))}
+            command.update["routed"] = route_stage.after_failure(failed, route_today())
+        return command
+    return handler
+
+
 # ---- build -------------------------------------------------------------------------------------------------
 
-def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualify_runner=None, contact_runner=None):
+def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualify_runner=None, contact_runner=None,
+                     route_today=None):
     """Compile the lead graph. A fresh builder every call (compile() adds the default error-handler node to its
     builder, so one builder cannot be compiled twice).
 
@@ -227,6 +260,7 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualif
     qualify_runner: async callable(state) -> QualifyResult; None means the mode in E2E_QUALIFY_MODE (stub unless 'live',
     and 'live' raises ValueError: it needs a spend meter).
     contact_runner: async callable(state) -> contact result (src/contact_stage.py); None means the stub.
+    route_today: callable() -> date, the route day of a lead; it turns the route rule on. None means the stub.
     timeouts: {node name or 'default': seconds | TimeoutPolicy}, overriding 30 s, qualify's 180 s, contact's 300 s and
     owner's 900 s."""
     runner = owner_runner if owner_runner is not None else owner_node.runner_for_mode(os.environ.get("E2E_OWNER_MODE"))
@@ -235,9 +269,10 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualif
     t = {"default": DEFAULT_TIMEOUT, "qualify": QUALIFY_TIMEOUT, "owner": OWNER_TIMEOUT, "contact": CONTACT_TIMEOUT,
          **(timeouts or {})}
     nodes = {"intake": intake_node, "qualify": make_qualify_node(q_runner), "owner": make_owner_node(runner),
-             "contact": make_contact_node(contact_runner or contact_stage.StubContactRunner()), "score_route": score_route_node, "crm_sync": crm_sync_node}
+             "contact": make_contact_node(contact_runner or contact_stage.StubContactRunner()),
+             "score_route": make_score_route_node(route_today), "crm_sync": crm_sync_node}
     b = StateGraph(LeadState)
-    b.set_node_defaults(error_handler=on_node_error, timeout=t["default"])
+    b.set_node_defaults(error_handler=make_error_handler(route_today), timeout=t["default"])
     for name in STAGES:
         b.add_node(name, nodes[name], timeout=t.get(name))
     b.add_edge(START, STAGES[0])
@@ -252,7 +287,7 @@ def build_lead_graph(checkpointer=None, owner_runner=None, timeouts=None, qualif
 # ---- batch helper ------------------------------------------------------------------------------------------
 
 async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False, owner_runner=None, timeouts=None,
-                    qualify_runner=None, contact_runner=None):
+                    qualify_runner=None, contact_runner=None, route_today=None):
     """Run each lead through the graph with a checkpoint per lead (thread_id = lead_key). Prints counts only.
 
     resume=False: the checkpoint file must not exist (protocol section 10: a new, empty file for a run).
@@ -281,7 +316,7 @@ async def run_leads(leads, checkpoint_path=DEFAULT_CHECKPOINT_PATH, resume=False
     states = {}
     async with AsyncSqliteSaver.from_conn_string(checkpoint_path) as saver:
         g = build_lead_graph(checkpointer=saver, owner_runner=owner_runner, timeouts=timeouts,
-                             qualify_runner=qualify_runner, contact_runner=contact_runner)
+                             qualify_runner=qualify_runner, contact_runner=contact_runner, route_today=route_today)
         for lead in leads:
             config = {"configurable": {"thread_id": lead["lead_key"]}}
             if resume:

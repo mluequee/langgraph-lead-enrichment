@@ -637,7 +637,7 @@ try:
     e2e_db.migrate(_c, target=1)
     fx.overture_run(_c, SPECS, "overture-r1", "2026-12-11T00:00:00Z")
     _c.close()
-    check("setup: a version 4 and a version 1 database", tables(DB)[0] == 4 and tables(DB1)[0] == 1)
+    check("setup: a version 5 and a version 1 database", tables(DB)[0] == 5 and tables(DB1)[0] == 1)
     DB_FRAME = os.path.join(TMP, "frame.db")
     shutil.copyfile(DB, DB_FRAME)
     _c = e2e_db.connect(DB_FRAME)

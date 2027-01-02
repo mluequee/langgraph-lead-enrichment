@@ -151,7 +151,7 @@ try:
     check("brand and closed records keep what intake reads", json.loads(leads[keys[7]]["attrs_json"])["brand_name"] == "Zqbrand"
           and json.loads(leads[keys[8]]["attrs_json"])["operating_status"] == "permanently_closed")
     meta = dict(c.execute("SELECT key, value FROM schema_meta").fetchall())
-    check("schema 4, the lead set's name and the hashes of the input files are on record", meta["schema_version"] == "4"
+    check("schema 5, the lead set's name and the hashes of the input files are on record", meta["schema_version"] == "5"
           and meta["lead_set"] == "contact55" and meta["records_sha256"] == mc.ec.file_sha256(os.path.join(w.cfg.folder, mc.RECORDS_FILE))
           and all(meta[f"{k}_sha256"] == mc.ec.file_sha256(p) for k, p in {
               "hand_list": w.cfg.source_csv, "truth": w.cfg.truth_json, "pull": w.cfg.parquet, "frame": w.inputs.frame,
@@ -178,8 +178,8 @@ try:
     check("e2e.db: refuses a hand_list lead and a hand_list field",
           fails(lambda: add(e2e, "hand_list", "gpl:p1", "p1")) and fails(lambda: add(e2e, "option_c", "gpl:p2", "p2", None, "hand_list")))
     e2e.close()
-    check("e2e_db: the migrations and the allowed sources are the committed ones", hashlib.sha256(json.dumps(
-        e2e_db.MIGRATIONS, sort_keys=True).encode()).hexdigest() == "a7482e2a506ced6889191963a8738455c738841bdce69cb239acab7a7a361614"
+    check("e2e_db: migrations 1 to 4 and the allowed sources are the committed ones", hashlib.sha256(json.dumps(
+        {v: e2e_db.MIGRATIONS[v] for v in range(1, 5)}, sort_keys=True).encode()).hexdigest() == "a7482e2a506ced6889191963a8738455c738841bdce69cb239acab7a7a361614"
         and e2e_db.LEAD_SOURCES == ("overture", "option_c")
         and e2e_db.FIELD_SOURCES == ("overture", "option_c_site", "google_place_id", "fixture"))
     check("e2e_db.state_to_rows refuses a hand_list lead", fails(lambda: e2e_db.state_to_rows(st[3])))

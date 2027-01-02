@@ -40,7 +40,7 @@ import lead_state
 import source_match
 from source_overture import canonical_json
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 FIELD_SOURCES = ("overture", "option_c_site", "google_place_id", "fixture")
 LEAD_SOURCES = ("overture", "option_c")
@@ -178,7 +178,8 @@ _SCHEMA_V3 = [
 MIGRATIONS = {1: _SCHEMA_V1,
               2: ["ALTER TABLE graph_results ADD COLUMN qualify_json TEXT"],       # phase 3: the qualify result
               3: _SCHEMA_V3,
-              4: ["ALTER TABLE graph_results ADD COLUMN contact_json TEXT"]}       # phase 4: the contact result
+              4: ["ALTER TABLE graph_results ADD COLUMN contact_json TEXT"],       # phase 4: the contact result
+              5: ["ALTER TABLE graph_results ADD COLUMN route_json TEXT"]}         # phase 5: the route and what goes with it (E11)
 
 
 class SchemaVersionError(RuntimeError):
@@ -419,6 +420,14 @@ def set_address_groups(conn, lead_keys, group_of):
                      [(group_of.get(k), k) for k in lead_keys])
 
 
+def group_members(conn):
+    """{B6 group id: its lead keys}, as the last load of each lead left leads.address_group."""
+    out = {}
+    for group, key in conn.execute("SELECT address_group, lead_key FROM leads WHERE address_group IS NOT NULL ORDER BY lead_key"):
+        out.setdefault(group, []).append(key)
+    return out
+
+
 def add_option_c_link(conn, place_id, lead_key, how, run_id):
     """Store a matched find's Place ID against an Overture lead (B2). how: the rule letters met, e.g. ('a', 'c')
     -> 'a,c'. The triggers refuse a Place ID that is already a lead's own."""
@@ -512,19 +521,19 @@ def state_to_rows(state):
 
 def write_graph_result(conn, graph_run_id, state, finished_at=None, own_transaction=True):
     """Store a lead's final graph state under (graph_run_id, lead_key). qualify_json and contact_json are NULL for a
-    lead with no such result (the stub, an intake skip, a failed node). A repeat of the same pair is refused
-    (sqlite3.IntegrityError). own_transaction=False writes inside the caller's transaction() (e2e_run writes a
+    lead with no such result (the stub, an intake skip, a failed node), route_json for a run without the route rule. A
+    repeat of the same pair is refused (sqlite3.IntegrityError). own_transaction=False writes inside the caller's transaction() (e2e_run writes a
     whole graph run in one transaction)."""
     with transaction(conn) if own_transaction else contextlib.nullcontext():
         conn.execute(
             "INSERT INTO graph_results(graph_run_id, lead_key, status, route, intake_json, reason_codes_json, "
-            "stage_status_json, code_commit, finished_at, qualify_json, contact_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "stage_status_json, code_commit, finished_at, qualify_json, contact_json, route_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (graph_run_id, state["lead_key"], state.get("status"), state.get("route"),
              canonical_json(state.get("intake")), canonical_json(list(state.get("reason_codes") or [])),
              canonical_json(dict(state.get("stage_status") or {})), state.get("code_commit"),
              finished_at or now_utc(),
-             *(None if state.get(k) is None else canonical_json(state[k]) for k in ("qualify", "contact"))))
+             *(None if state.get(k) is None else canonical_json(state[k]) for k in ("qualify", "contact", "routed"))))
 
 
 # ----------------------------------------------------------------------------------------------- frames

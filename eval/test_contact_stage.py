@@ -275,7 +275,7 @@ def everything(c, columns):
     return {t: [tuple(r) for r in c.execute(f"SELECT {', '.join(cols)} FROM {t} ORDER BY 1, 2")] for t, cols in columns.items()}
 
 
-check("schema: entry 4 adds one column and nothing else", e2e_db.SCHEMA_VERSION == 4
+check("schema: entry 4 adds one column and nothing else", e2e_db.SCHEMA_VERSION == 5
       and e2e_db.MIGRATIONS[4] == ["ALTER TABLE graph_results ADD COLUMN contact_json TEXT"])
 _c = database("v3.db", 3)
 fx.overture_run(_c, [fx.spec(1), fx.spec(2)], "overture-r1", "2026-12-11T00:00:00Z")
@@ -287,8 +287,8 @@ _before = everything(_c, _columns)
 _c.close()
 _c = e2e_db.open_db(os.path.join(TMP, "v3.db"))
 _conns.append(_c)
-check("schema: opening a version 3 file takes it to 4 and keeps every row of every table",
-      e2e_db.schema_version(_c) == 4 and everything(_c, _columns) == _before and len(_before["graph_results"]) == 1
+check("schema: opening a version 3 file takes it to 5 and keeps every row of every table",
+      e2e_db.schema_version(_c) == 5 and everything(_c, _columns) == _before and len(_before["graph_results"]) == 1
       and _c.execute("SELECT contact_json FROM graph_results").fetchone()[0] is None)
 
 

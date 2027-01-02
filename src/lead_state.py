@@ -147,7 +147,7 @@ STAGE_STATUSES = get_args(StageStatus)
 LeadSource = Literal["overture", "option_c", "fixture", "hand_list"]
 LeadStatus = Literal["running", "ok", "needs_review", "error"]
 
-# Routes named so far. The fourth is named in Appendix E (phase 5); until then `route` is a plain str.
+# The routes of protocol section 6. The fourth, not_a_fit, is named in Appendix E (E2): route_rules.ROUTES holds all four.
 ROUTES = ("email_ready", "phone_or_visit", "needs_review")
 
 LEAD_KEY_PREFIXES = {"overture": ("ovt:",), "option_c": ("gpl:",), "fixture": ("ovt:", "gpl:"),
@@ -198,6 +198,8 @@ class LeadState(TypedDict):
     owner: OwnerOutput | None
     contact: dict | None               # phase 4: src/contact_stage.py lists its keys
     route: str | None
+    routed: dict | None                # phase 5: what goes with the route (src/route_stage.py lists its keys); None
+    #                                    without the route rule
     reason_codes: Annotated[list[str], operator.add]
     stage_status: Annotated[dict[str, StageStatus], merge_dicts]
     errors: Annotated[list[dict], operator.add]     # {node, kind, type, message[:300]}; never printed
@@ -236,7 +238,7 @@ def initial_state(lead_key, source, fields=None, socials=None, place_id=None, ov
         "socials": {k: {**source_field(), **v} for k, v in (socials or {}).items()},
         "place_id": place_id, "overture_id": overture_id, "overture_release": overture_release,
         "source_license": source_license, "source_attrs": dict(source_attrs or {}),
-        "intake": None, "qualify": None, "owner": None, "contact": None, "route": None,
+        "intake": None, "qualify": None, "owner": None, "contact": None, "route": None, "routed": None,
         "reason_codes": [], "stage_status": {s: "pending" for s in STAGES}, "errors": [],
         "status": "running", "run_id": run_id, "code_commit": code_commit,
     })

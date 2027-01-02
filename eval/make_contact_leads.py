@@ -16,7 +16,7 @@ was confirmed for it. Neither line is chosen and no cell of either is used. Any 
 Never read: the label sheets, the hand list's other columns (its email among them), and every column of the owner file but
 OWNER_COLUMNS. The record sheet is read by code, for the confirmations only, after its hash matched FREEZE.txt.
 
-contact55.db has the schema of e2e.db, version 4, with one more allowed source (WIDER), plus hand_rows (hand row -> lead) and
+contact55.db has the schema of e2e.db (the version of src/e2e_db.py when it is built), with one more allowed source (WIDER), plus hand_rows (hand row -> lead) and
 saved_owners (the owner names of the 2026-10-07 run). e2e.db and e2e_db.MIGRATIONS are not touched.
 
 Limits: the brand of a record outside the frame file is not known, so intake cannot skip it for a brand; it is counted. No

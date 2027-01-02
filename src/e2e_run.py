@@ -2,7 +2,7 @@
 graph_results. Counts only on the console.
 
     venv\\Scripts\\python src\\e2e_run.py --area charlotte_dev [--keys-file <path>] [--graph-run-id <id>] [--owner stub]
-        [--qualify stub] [--contact stub] [--verifier stub] [--lead-set contact55]
+        [--qualify stub] [--contact stub] [--verifier stub] [--route stub] [--lead-set contact55]
 
 --area          required; a registered area (source_areas.AREAS) only.
 --keys-file     one lead_key per line (blank lines ignored). Default: every lead in the area's frame
@@ -25,6 +25,9 @@ graph_results. Counts only on the console.
                 <area data folder>/hunter_checks.jsonl. At the cap no more calls are made and the run goes on. A key or plan
                 that Hunter refuses stops the run like a refused model account. An address on the ledger whose owner opted
                 out (D13) is withheld in every --contact live run, also without --verifier hunter.
+--route         stub (default: no route but needs_review for an error or UNSURE) or rule: every lead gets one of the four
+                routes of protocol Appendix E, with its reason codes, tasks and route day, and after the last lead the
+                duplicate pass (E10) marks the leads of one B6 group. $0, no request. All of it goes to route_json.
 --spend-cap     USD, for --qualify live only; default 4.00 and never above it (C14). It covers the qualify model calls,
                 not --owner live. The amounts go to <checkpoints>/<id>.spend.txt, so a resume keeps the total. At the
                 cap the run stops with counts and exit 2 and writes no row; the one --resume continues it, and it needs
@@ -35,7 +38,7 @@ graph_results. Counts only on the console.
                 --resume-reason "<text>" (letters, digits, spaces, '.', ',' and '-'; 5 to 120 characters, starting with a
                 letter or digit). The same key selection as the first run is required: its key count and frame hash
                 (<checkpoints>/<id>.keys.txt, written when the run started) must match, and so must
-                --contact, --verifier, --lead-set and --owner saved. One line goes to <checkpoints>/<id>.resume.txt (created exclusively, before the run continues): a second resume of the
+                --contact, --verifier, --route, --lead-set and --owner saved. One line goes to <checkpoints>/<id>.resume.txt (created exclusively, before the run continues): a second resume of the
                 same id is refused. lead_graph.run_leads(resume=True) then skips finished leads, continues unfinished
                 ones from their checkpoint and runs leads with no checkpoint fresh.
 
@@ -46,13 +49,17 @@ has graph_results rows, refuse an existing checkpoint file <area data folder>/ch
 each lead's state with e2e_db.lead_to_state, run lead_graph.run_leads on a NEW checkpoint file, write every final
 state with e2e_db.write_graph_result inside ONE transaction (a failure mid-write rolls back: 0 rows for the graph run
 id, non-zero exit; the checkpoint file stays, so a rerun needs a new id), print counts. The review queue row of every
-needs_review lead (C22, src/review_queue.py) is written in that same transaction. Every refusal happens before
+needs_review lead (C22, src/review_queue.py) is written in that same transaction. With --route rule the duplicate pass
+(src/route_stage.py) runs just before it, on the leads of this run; a partner in the leads table that is not in the run counts
+as a possible duplicate (E16). Every refusal happens before
 anything is written. code_commit is
 recorded as source_job records it (git rev-parse HEAD).
 
 Console: counts, reason codes and the graph run id only; never a business name, an owner name or a lead key. Skip
 lines count real skips only (protocol B12(a)); flag codes (B12(c)) get their own "flags by reason" line. A live qualify
-adds its decisions, reason codes, operating values (C19), reads and spend. A live contact adds the D11 counts.
+adds its decisions, reason codes, operating values (C19), reads and spend. A live contact adds the D11 counts. The route rule
+adds routes, codes, tasks, checks and duplicates; its email_ready count is not a count of addresses proved to be the shop's
+(E5(c)), and the line says so.
 """
 import argparse
 import asyncio
@@ -71,6 +78,7 @@ if HERE not in sys.path:                   # run as a script from the repo root
 import paths               # noqa: E402
 paths.disable_tracing()                    # before anything loads the keys or imports graph (protocol C24)
 import contact_stage       # noqa: E402
+import duplicate_rules     # noqa: E402
 import e2e_db              # noqa: E402
 import hunter_verify       # noqa: E402
 import lead_graph          # noqa: E402
@@ -78,6 +86,8 @@ import lead_state          # noqa: E402
 import owner_node          # noqa: E402
 import qualify_stage       # noqa: E402
 import review_queue        # noqa: E402
+import route_rules         # noqa: E402
+import route_stage         # noqa: E402
 import source_areas        # noqa: E402
 import source_job          # noqa: E402
 
@@ -231,6 +241,24 @@ def contact_lines(states):
     ]
 
 
+def route_lines(states):
+    """The console lines of the route rule: counts, fixed codes and the route days only."""
+    routed = [s["routed"] for s in states]
+    ready = [r for r in routed if r["route"] == route_rules.EMAIL_READY]
+    marks = [(r["route"], r["duplicate"]) for r in routed if r["duplicate"]]
+    return [
+        "route rule: " + "   ".join(f"{name} {sum(r['route'] == name for r in routed)}" for name in route_rules.ROUTES)
+        + "   route day " + ", ".join(sorted({r["route_day"] for r in routed})),
+        "email_ready by source: " + _counted(collections.Counter(r["email_source"] for r in ready))
+        + "   (the mailbox takes mail; this does not prove that the address is the shop's)",
+        "route reason codes: " + _counted(collections.Counter(c for r in routed for c in r["reason_codes"])),
+        "route tasks: " + _counted(collections.Counter(r["task"] for r in routed), route_rules.TASKS),
+        "route checks: " + _counted(collections.Counter(c for r in routed for c in r["checks"]), route_rules.CHECKS),
+        f"duplicates: possible {sum(m['possible_duplicate'] for _, m in marks)}   confirmed {sum(bool(m['confirmed']) for _, m in marks)}"
+        f"   held back {sum(route in duplicate_rules.DELIVERABLE and not m['delivered'] for route, m in marks)}",
+    ]
+
+
 def spend_line(meter, cap):
     return f"qualify spend: ${meter.spent:.4f} of cap ${cap:.2f}   calls {meter.calls}   not settled {meter.unsettled}"
 
@@ -247,6 +275,8 @@ def build_parser():
     p.add_argument("--qualify", choices=("stub", "live"), default="stub")
     p.add_argument("--contact", choices=("stub", "live"), default="stub")
     p.add_argument("--verifier", choices=("stub", "hunter"), default="stub")
+    p.add_argument("--route", choices=("stub", "rule"), default="stub",
+                   help="rule: routes, tasks and duplicate marks of protocol Appendix E ($0)")
     p.add_argument("--spend-cap", dest="spend_cap", type=float, default=qualify_stage.MAX_SPEND_CAP_USD,
                    help="USD for the model calls of --qualify live (default and maximum 4.00); not for --owner live")
     p.add_argument("--resume", action="store_true",
@@ -268,12 +298,12 @@ def _not_traced():
 
 
 def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_options=None,
-         contact_options=None, hunter_send=None):
+         contact_options=None, hunter_send=None, route_options=None):
     """CLI entry. The other arguments are test hooks (the CLI has none of them): data_dir replaces the area's data
     folder, owner_runner replaces the stub runner (it is never used with --owner live), make_client builds the model
     client of --qualify live, qualify_options are extra arguments of its runner (transport, resolve, today),
     contact_options the same for --contact live (and make_mail),
-    hunter_send replaces the request to Hunter."""
+    hunter_send replaces the request to Hunter, route_options {"today": date} fixes the route day of --route rule."""
     args = build_parser().parse_args(argv)
     if args.owner == "live" and not args.accept_cost:
         return stop(f"--owner live needs {COST_FLAG} (the real owner stage spends money on every lead). "
@@ -367,6 +397,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         manifest, mp = keys_manifest_text(keys), keys_manifest_path(folder, graph_run_id)
         if args.contact == "live":
             manifest += "contact: live\n" + "verifier: hunter\n" * verify
+        if args.route == "rule":
+            manifest += "route: rule\n"
         if args.lead_set:
             manifest += f"lead_set: {args.lead_set}\n" + "owner: saved\n" * (args.owner == "saved")
         if args.resume:
@@ -377,8 +409,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
                 return stop("--resume: the interrupted run's key manifest is missing, so its key selection cannot be "
                             "checked. Nothing was written.")
             if stored != manifest:
-                return stop("--resume: the key selection (key count or frame hash) or --contact, --verifier, --lead-set or "
-                            "--owner saved differs from the interrupted run's. Nothing was written.")
+                return stop("--resume: the key selection (key count or frame hash) or --contact, --verifier, --route, --lead-set "
+                            "or --owner saved differs from the interrupted run's. Nothing was written.")
         elif os.path.exists(mp):
             return stop("a key manifest for this graph run id already exists; use a new id. Nothing was written.")
 
@@ -407,6 +439,10 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
             if verify:
                 verifier = hunter_verify.HunterVerifier(checks, key, hunter_send, (contact_options or {}).get("today"))
             c_runner = contact_stage.LiveContactRunner(verifier=verifier, claimed=checks.claimed, **(contact_options or {}))
+        route_today = None
+        if args.route == "rule":                 # asked for each lead: the day the rule is applied to it (E5(b))
+            day = (route_options or {}).get("today")
+            route_today = (lambda: day) if day else _dt.date.today
         code_commit = source_job.git_commit()
         states = [e2e_db.lead_to_state(conn, k, graph_run_id, code_commit) for k in keys]
         try:
@@ -423,7 +459,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         try:
             with _not_traced() if live or args.contact == "live" else contextlib.nullcontext():
                 res = asyncio.run(lead_graph.run_leads(states, cp, resume=args.resume, owner_runner=runner,
-                                                       qualify_runner=q_runner, contact_runner=c_runner))
+                                                       qualify_runner=q_runner, contact_runner=c_runner,
+                                                       route_today=route_today))
         except qualify_stage.RunStop as e:
             n = asyncio.run(lead_graph.checkpoint_counts(keys, cp))
             print(f"leads {len(keys)}   finished {n['finished']}   unfinished {n['unfinished']}   not started "
@@ -440,6 +477,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
                            "one --resume may continue this run."))
         finals = [res["states"][k] for k in keys]
         try:
+            if route_today is not None:
+                finals = route_stage.mark_duplicates(finals, e2e_db.group_members(conn))
             with e2e_db.transaction(conn):          # all rows of the run or none
                 for s in finals:
                     e2e_db.write_graph_result(conn, graph_run_id, s, own_transaction=False)
@@ -465,6 +504,8 @@ def main(argv=None, data_dir=None, owner_runner=None, make_client=None, qualify_
         print("\n".join([*qualify_lines(finals), spend_line(meter, args.spend_cap)]))
     if args.contact == "live":
         print("\n".join([*contact_lines(finals), *([hunter_verify.credit_line(verifier.log)] if verify else [])]))
+    if args.route == "rule":
+        print("\n".join(route_lines(finals)))
     print("status: " + "   ".join(f"{k} {n}" for k, n in sm["status"].items()))
     print(f"graph_results rows written {written}")
     print(f"review queue rows written {queued}")

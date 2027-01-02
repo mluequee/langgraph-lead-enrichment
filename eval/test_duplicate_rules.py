@@ -1,4 +1,5 @@
-"""Free checks for phase 5 part 3: src/duplicate_rules.py (protocol eval/E2E_PROTOCOL.md, Appendix E, E10 (a) to (e)).
+"""Free checks for phase 5 parts 3 and 4: src/duplicate_rules.py (protocol eval/E2E_PROTOCOL.md, Appendix E, E10 (a) to (e), and
+E16, point 6).
 
     python eval/test_duplicate_rules.py
 
@@ -245,6 +246,36 @@ def scenarios(dr):
        f"delivered, every unconfirmed pair is checked, and a duplicate points to a delivered partner ({len(broken)} broken)",
        seen == 512 and not broken)
 
+    # ---- all leads of one run (E16, point 6): members = every lead key of a group, as the leads table has it
+    def run(rows, members):
+        """{letter: (delivered, duplicate of, confirmed with, possible duplicate of, marked possible, CHECK_DUPLICATE)}"""
+        def letters(keys):
+            return "".join(k.removeprefix("ovt:") for k in keys)
+        marks = dr.mark_run([dr.to_record(s, r) for r, s in rows], {g: [f"ovt:{x}" for x in m] for g, m in members.items()})
+        return {letters([k]): (m.delivered, m.duplicate_of and letters([m.duplicate_of]), letters(m.confirmed), letters(m.possible),
+                               m.possible_duplicate, m.checks == ("CHECK_DUPLICATE",)) for k, m in marks.items()}
+    g1 = {"addr:g1": "ab"}
+    for r in (EMAIL, PHONE, REVIEW, NO_FIT):
+        ck(f"E16(6) the partner is not in the run, {r}: marked and checked, delivered only by its own route",
+           run([(r, lead("a", shows(HERE_ST)))], g1) == {"a": (r in (EMAIL, PHONE), None, "", "b", True, True)})
+    ck("E16(6) both partners are in the run: the answer of compare, and a confirmed pair is not marked possible",
+       run(same(EMAIL, PHONE), g1) == {"a": (True, None, "b", "", False, False), "b": (False, "a", "a", "", False, False)})
+    ck("E10(d) both are in the run and unconfirmed: both are marked possible",
+       run([(EMAIL, lead("a")), (EMAIL, lead("b"))], g1)
+       == {"a": (True, None, "", "b", True, True), "b": (True, None, "", "a", True, True)})
+    ck("E16(6) a confirmed pair whose third partner is not in the run: delivered once, both marked and checked for the third",
+       run(same(EMAIL, PHONE), {"addr:g1": "abc"})
+       == {"a": (True, None, "b", "c", True, True), "b": (False, "a", "a", "c", True, True)})
+    ck("E16(6) an unconfirmed pair and a third outside the run: each is a possible duplicate of both others, in key order",
+       run([(EMAIL, lead("a")), (EMAIL, lead("c"))], {"addr:g1": "abc"})
+       == {"a": (True, None, "", "bc", True, True), "c": (True, None, "", "ab", True, True)})
+    ck("E16(6) a lead alone in its stored group (its partners were regrouped by a later load) is still marked and checked",
+       run([(EMAIL, lead("a"))], {"addr:g1": "a"}) == {"a": (True, None, "", "", True, True)})
+    ck("E10: a lead of no group gets no mark, and groups are kept apart",
+       run([(EMAIL, lead("a", shows(HERE_ST))), (EMAIL, lead("b", shows(HERE_ST), group=None)),
+            (EMAIL, lead("c", shows(HERE_ST), group="addr:g2"))], {"addr:g1": "ax", "addr:g2": "cy"})
+       == {"a": (True, None, "", "x", True, True), "c": (True, None, "", "y", True, True)})
+
     # ---- the frame of the function
     two = same(EMAIL, PHONE)
     before = copy.deepcopy(two)
@@ -380,6 +411,10 @@ MUTATIONS = [
     ("the higher key wins", "(DELIVERABLE.index(r.route), r.lead_key)", "(DELIVERABLE.index(r.route), [-ord(c) for c in r.lead_key])",
      "(b) both email_ready"),
     ("not_qualified stops nothing", "if a.not_qualified != b.not_qualified and", "if False and", "(c) not_qualified and email_ready"),
+    ("a partner outside the run is not seen", "if missing or len(group) == 1:", "if len(group) == 1:",
+     "E16(6) a confirmed pair whose third"),
+    ("a lead alone in the run is delivered whatever its route", "Mark(group[0].lead_key, group[0].route in DELIVERABLE,",
+     "Mark(group[0].lead_key, True,", "E16(6) the partner is not in the run, needs_review"),
     ("a duplicate is delivered too", "if not any(k in delivered for k in sure[r.lead_key])", "if True", "(b) both email_ready"),
 ]
 
