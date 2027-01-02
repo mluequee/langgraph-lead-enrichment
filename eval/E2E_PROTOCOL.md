@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such. E14 and E15 (readings and a limit for Appendix E) were added by a third amendment on 2027-01-01, after the route rules were built against invented leads and before any route was computed on a Charlotte lead.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such. E14 and E15 (readings and a limit for Appendix E) were added by a third amendment on 2027-01-01, after the route rules were built against invented leads and before any route was computed on a Charlotte lead. E16 (readings and limits for E10) was added by a fourth amendment on 2027-01-01, after the duplicate rule was built against invented leads and before any route was computed on a Charlotte lead.
 
 ---
 
@@ -861,10 +861,23 @@ Disclosure. This amendment was written after part 2 of phase 5 was built against
 
 RECHECK_EMAIL names a check that the current code cannot repeat: the Hunter ledger never asks an address twice, so a stored non-answer or an old check stays. Appendix F settles this before any sync. An address answered with HTTP 451 is never asked again (D13).
 
+## Amendment 2027-01-01 (fourth): E16 (readings and limits for E10)
+
+Disclosure. This amendment was written after part 3 of phase 5 was built against invented leads and before any route was computed on a Charlotte lead. No gate, label or route line changes. The rules are in `src/duplicate_rules.py`.
+
+1. E10(e): "every pair among them" means the records compared, not the whole group. Two confirmed records of a group of three count as one shop also when the third is confirmed with neither.
+2. A chain (A-B and B-C confirmed, A-C not) is worked down the order of E10(b): a record is held back only by a confirmed partner that is itself delivered.
+3. E10(a): the shared street address may be any address quoted on both records, not only the listed one.
+4. E10(c): not_qualified is the qualify decision, also when the lead later failed and is on needs_review.
+5. A confirmed pair gets CHECK_DUPLICATE only under E10(c). When neither record is delivered, neither is marked a duplicate of the other; the confirmed pair is still stored.
+6. A lead of a B6 group whose partners have no route in the run is marked a possible duplicate, gets CHECK_DUPLICATE and is delivered when its route allows. This is built in part 4.
+
+Limits: qualify stores only the quotes its tests rest on, so a record that fails or stays undecided on suite or home wording usually has no address quote; its pair is not confirmed and E10(c) does not stop the other record. The B6 group is that of the last source or option C load, not of the graph run.
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
 - **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01 (D14, and D15 in the second).
-- **E. Score and route (phase 5):** see the second and third amendments of 2027-01-01 (E14 and E15 in the third).
+- **E. Score and route (phase 5):** see the second, third and fourth amendments of 2027-01-01 (E14 and E15 in the third, E16 in the fourth).
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
