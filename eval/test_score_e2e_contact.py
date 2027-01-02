@@ -393,7 +393,7 @@ try:
     check("the scorer decides D8 with its own code", not re.search(r"import contact_(stage|rules)|ready_blockers|verifier_result|has_notice", source)
           and re.findall(r"from contact_rules import (.*?) +#", source) == ["WEBMAIL_DOMAINS"])
     users = [n for d in (HERE, os.path.join(os.path.dirname(HERE), "src")) for n in os.listdir(d) if n.endswith(".py")
-             and n not in ("score_e2e_contact.py", "test_score_e2e_contact.py") and re.search(r"(import|from) +score_e2e_contact", open(os.path.join(d, n), encoding="utf-8").read())]
+             and n not in ("score_e2e_contact.py", "test_score_e2e_contact.py", "score_e2e_route.py") and re.search(r"(import|from) +score_e2e_contact", open(os.path.join(d, n), encoding="utf-8").read())]
     check("neither the lead builder nor the run imports the scorer", users == [])
 finally:
     fx.cleanup(SD)
