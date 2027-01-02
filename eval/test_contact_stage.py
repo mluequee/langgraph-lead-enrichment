@@ -171,6 +171,10 @@ def stage_checks():
     ck("mail server: failed is held, a definite no is dropped, nothing is delivered",
        by_status(r)["held"] == [(INFO, "lookup_failed")] and by_status(r)["dropped"] == [(GMAIL, "no_mail_server")]
        and r["delivered"] is None)
+    long = {"/": html(f"<p>{INFO}</p>" + "<p>Walk in or call ahead.</p>" * 2000)}
+    cut = page_fetch.read_site(SITE + "/", "2026-12-30", runner(long).transport, resolve=public_resolver).chars_cut
+    ck("reads: the characters cut by the C1 limit are stored, 0 when nothing was cut",
+       cut > 0 and run(long).get("chars_cut") == cut and run({"/": HOME}).get("chars_cut") == 0)
     ck("hidden: counted, not decoded", run({"/": html("<p>info [at] velbrandt [dot] com</p>")})["hidden_emails"] == 1)
     before = Mail.made
     run({"/": HOME})

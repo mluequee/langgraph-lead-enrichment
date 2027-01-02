@@ -127,7 +127,7 @@ def to_result(d, site, lead, state, other, today) -> dict:
                             "verifier": c.check,
                             "finds": [] if c.reason == "claimed" else finds(c)}
                            for c in d.candidates],
-            "site": site.site, "reads": [qualify_stage._page_record(p, lead) for p in site.pages],
+            "site": site.site, "reads": [qualify_stage._page_record(p, lead) for p in site.pages], "chars_cut": site.chars_cut,
             "hidden_emails": sum(p.page.hidden_emails for p in ours), "other_shop_emails": other}
 
 
