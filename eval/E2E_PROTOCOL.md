@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such. E14 and E15 (readings and a limit for Appendix E) were added by a third amendment on 2027-01-01, after the route rules were built against invented leads and before any route was computed on a Charlotte lead. E16 (readings and limits for E10) was added by a fourth amendment on 2027-01-01, after the duplicate rule was built against invented leads and before any route was computed on a Charlotte lead. E17 (readings for E16 and E5(b)) was added by amendment on 2027-01-02, after part 4 of phase 5 was built against invented leads and before any route was computed on a Charlotte lead. E18 (readings for E12 and E11) was added by a second amendment on 2027-01-02, after part 5 of phase 5 was built against invented leads and before the replay or any route computed on a Charlotte lead. D16 (no sealed run) was added by a third amendment on 2027-01-02, after the phase 2 to 5 Charlotte results were recorded and before Nashville had been pulled, counted or viewed.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such. E14 and E15 (readings and a limit for Appendix E) were added by a third amendment on 2027-01-01, after the route rules were built against invented leads and before any route was computed on a Charlotte lead. E16 (readings and limits for E10) was added by a fourth amendment on 2027-01-01, after the duplicate rule was built against invented leads and before any route was computed on a Charlotte lead. E17 (readings for E16 and E5(b)) was added by amendment on 2027-01-02, after part 4 of phase 5 was built against invented leads and before any route was computed on a Charlotte lead. E18 (readings for E12 and E11) was added by a second amendment on 2027-01-02, after part 5 of phase 5 was built against invented leads and before the replay or any route computed on a Charlotte lead. D16 (no sealed run) was added by a third amendment on 2027-01-02, after the phase 2 to 5 Charlotte results were recorded and before Nashville had been pulled, counted or viewed. Appendix F (CRM sync) was added by amendment on 2027-01-02 (fourth), after the phase 2 to 5 Charlotte results and D16 were recorded and before any call to HubSpot.
 
 ---
 
@@ -903,10 +903,157 @@ D16. The Nashville sealed run is not made.
 4. No end-to-end accuracy is claimed anywhere. The README says the system was not tested on unseen data. Section 2.1 stands: Charlotte numbers are never the source of a README or listing number.
 5. Nashville stays untouched. A later dated amendment may bring the sealed run back.
 
+## Amendment 2027-01-02 (fourth): Appendix F (CRM sync, phase 6)
+
+Disclosure. This amendment was written after the phase 2 to 5 Charlotte results were recorded and after D16, and before any call to HubSpot. Known when it was written: the stored runs `c-charlotte-2-info` and `d-charlotte-1` hold no lead on email_ready or phone_or_visit, so they give a sync nothing to send. Marvin settled its 19 open decisions on 2027-01-02. No gate, label, source, qualify, contact or route rule changes, and every failure on record stays on record (D15). Nothing here is applied to Nashville (D16).
+
+### Appendix F. CRM sync (phase 6)
+
+F1. What the sync is. A command of its own that runs after a graph run is stored. It reads stored results, sends companies, then contacts, then links, and reads them back. It makes no model call, no website request and no Hunter call. The graph's crm_sync step stays a placeholder, because E10 marks duplicates only after the last lead has a route. Without an explicit live option the command sends nothing and prints counts. It stops when the HubSpot account is not the one that was set. The account is a developer test account, separate from any real CRM data.
+
+F2. Which leads are sent. A lead on email_ready or phone_or_visit on the sync day (F6) that E10 marks as delivered or that is in no B6 group. Never sent: a lead on needs_review or not_a_fit, a failed lead, and the record of a pair that E10 holds back.
+
+F3. Records and keys.
+
+| Record | One per | Key |
+|---|---|---|
+| Company | lead | `e2e_lead_key`: the stored lead_key |
+| Contact | distinct email address | `e2e_contact_key`: SHA-256 of the address in lower case |
+| Link | contact and company | the two HubSpot record ids |
+
+(a) Both keys are unique-value properties, so HubSpot itself refuses a second record with the same key. A name, phone, domain or email address is never the key (B7).
+(b) Two shops with one address get one contact with two links.
+(c) A record without our key is never changed. When such a contact already holds the address, ours is not sent and is reported as EMAIL_TAKEN.
+(d) Limit: a shop that a person typed into HubSpot by hand is not recognized.
+
+F4. Fields.
+
+| HubSpot field | Value |
+|---|---|
+| Company `name`, `phone`, `address`, `city`, `state`, `zip`, `website` | the stored source fields |
+| Company `description` | "Unverified, demo, not for outreach", the sync day, the source, its release, and its license with a link to the license text. For a Charlotte company on email_ready, also the note "address kept in the local database" (F11(b)) |
+| Company `e2e_lead_key` | the key |
+| Company `e2e_route` | the route, the sync day and, on email_ready, the source of the address (E5(c)) |
+| Company `e2e_fit` | the label of F5 |
+| Company `e2e_tasks` | the E8 task, the checks and the reason codes, as codes |
+| Contact `email` | the address, only when it is email-ready on the sync day |
+| Contact `e2e_contact_key` | the key |
+| Contact `e2e_address_note` | the source of the address, the day of its check, and "takes mail; not proven to be the shop's" |
+
+(a) The six `e2e_` fields are the only custom properties.
+(b) A source field is sent only when its source is `overture` or `option_c_site` and it passes the field evidence check of section 6. A field that does not is left out and counted.
+(c) Never sent: a Google value or Place ID, a hand list value, an owner name, a reviewer's decision (C22), a dropped claim (C21), a quote or page text, Brave text (C24), and an address that is claimed, held, withheld or not email-ready.
+(d) No HubSpot task is created. Lifecycle stage and lead status are never set.
+
+F5. Label of fit (settles C19(d)). open_not_proven: "Operating status not confirmed (OPEN_NOT_PROVEN)". qualified: "Passed the system's four fit tests, unverified". No value that the system writes for an open_not_proven lead contains "qualified", or "open" outside the codes OPEN_NOT_PROVEN and CONFIRM_OPEN. A shop's own name is not such a value.
+
+F6. The sync day (applies E5(b), settles E15).
+(a) The route rule is applied again with the sync day as its route day. It can take email-ready away and never give it (E5(a)). A check 30 days old counts, one 31 days old does not.
+(b) The stored route is not overwritten. The sync stores its own route and day beside it.
+(c) The Hunter ledger is read again at the start of every sync, for each address about to be sent and each contact already in HubSpot. An opted-out address is not sent, and the lead gets EMAIL_CLAIMED. When it is already in HubSpot, the sync deletes the contact, which it made itself, and prints a count. Marvin then erases it for good, because a deleted record can be restored for 90 days.
+(d) No address is checked a second time. An address whose check is too old or that has no answer is not sent, and RECHECK_EMAIL is a note to a person.
+(e) A lead that loses email-ready goes as phone_or_visit when it has a phone or an address that counts under E7. Otherwise it is not sent.
+Limit: the ledger knows only the opt-outs that Hunter reported at our one check. A later opt-out is not seen.
+
+F7. Duplicates.
+(a) A confirmed pair gives at most one company, the record that E10(b) delivers. Under E10(c) neither is sent.
+(b) Once one record of a confirmed pair is in HubSpot, it stays the one, also when E10(b) would now choose the other.
+(c) An unconfirmed pair gives two companies, each with CHECK_DUPLICATE.
+(d) When a pair is confirmed after both were sent, it is counted and reported. The sync does not merge or delete.
+(e) A company whose lead may no longer be sent is not deleted. Its `e2e_route` becomes "withdrawn", and it is counted on its own line.
+
+F8. Partial failures.
+(a) After every answer, 200 and 207 alike, each record sent is matched by its key or its `objectWriteTraceId` to one result or one error. A record with neither is unknown. The status code alone is never read as success.
+(b) A batch refused as a whole with 400 or 409 is sent again one record at a time.
+(c) After an unknown record, a time-out or a lost connection, the sync reads back by key first and sends only what is missing.
+(d) 423, 429, 502, 503, 504, 521, 522, 523 and 524 are tried at most 3 times, with a wait. After the third failed try, the sync reads back by key (F8(c)). A record that is found is stored as present. A record that is not found is stored as failed, and F8(g) applies.
+(e) 401, 403 and 477 stop the sync.
+(f) A record refused for its content is stored as failed with HubSpot's error category, never its message. A link is made only when both of its records exist.
+(g) A failed record changes no route. The command ends with an error code, and the next sync sends the record again.
+
+F9. Storage. Each sync, each record (key, HubSpot id, status, content hash) and each link is stored in the database of the run, after every batch. HubSpot's unique keys prevent a second record, not these tables: when the tables are lost, the next sync still creates nothing. The recorded Charlotte databases are not changed.
+
+F10. Matching the counts. After every live sync, HubSpot is read back by key and by full list, never by search. All of these must be equal:
+
+| Database | HubSpot |
+|---|---|
+| keys of the companies stored as present | keys of the companies, over the full list |
+| keys of the contacts stored as present | keys of the contacts, over the full list |
+| stored links | links read back for these contacts |
+| every field sent | the same field, for every record |
+| records created by this sync, less records deleted by this sync | the change in the account's total, for companies and for contacts |
+
+Keys are compared as sets, not only as totals. A record with an `e2e_` key that this database does not hold belongs to another batch. Such records are left out of the sets and counted on their own line, and that count must be the same before and after the sync.
+
+F11. Charlotte data in HubSpot.
+(a) Only the demo run's leads (F14) may be sent, and only as the company fields of F4: `name`, `phone`, `address`, `city`, `state`, `zip` and `website`, each from Overture, and `description`, `e2e_lead_key`, `e2e_route`, `e2e_fit` and `e2e_tasks`, which the system writes.
+(b) No email address and no contact of a Charlotte lead is sent. Contacts are sent for the invented batch only, by a fixed list in the code and not by an option. A Charlotte company on email_ready carries the note "address kept in the local database" in `description`.
+(c) Nothing from the 55-shop set is sent.
+(d) After the demo's result is recorded, its records are deleted from HubSpot. They can be restored there for 90 days.
+
+F12. What may be shown. No screenshot, README or other tracked file shows a real business from HubSpot.
+(a) Screenshots show the invented leads only. They are taken after the live test of F13 and before the first Charlotte record enters the account.
+(b) Result files give counts only.
+(c) The name scan reads text, not images. Marvin looks at every image before it is committed.
+
+F13. Dev gate. It is measured on invented leads: coined names, 555 numbers and example.com addresses. No stored Charlotte lead can be sent, so Charlotte cannot carry the planted-duplicate test of section 6. Each line is pass or fail.
+
+F-G1, offline: every planted case passes against a stand-in for HubSpot, a time-out, a lost answer, a 207 and a batch refused as a whole included.
+F-G2, second sync: live, a second sync creates 0 companies, 0 contacts and 0 links. So does a third, after the local sync tables were deleted. Record ids, links and account totals stay the same.
+F-G3, duplicates: live, the batch gives exactly the records in the table below.
+F-G4, partial failure: live, 3 more leads are sent and HubSpot refuses one contact. The first sync creates 3 companies, 2 contacts and 2 links and reports the failure. After the address is corrected, the next creates 1 contact and 1 link and nothing else. Final: 15 companies, 8 contacts, 9 links.
+F-G5, counts: every line of F10 is equal after every live sync.
+F-G6, nothing forbidden: 0 values of F4(c), and 0 Charlotte email addresses, in any request recorded by the tests. One planted offline case tests F11(b): a coined lead that is not on the invented list, is email_ready on the sync day and has an address that no other planted lead has. The case passes only when the recorded requests hold its company and hold no contact, no link and no address of it, neither as text nor as an `e2e_contact_key`. F-G6 fails when this case did not run. The case is offline only, so it is not in the live batch or the table below.
+F-G7, evidence: 0 failures of the field evidence check of section 6 on the fields sent.
+
+| Invented leads | Companies | Contacts | Links |
+|---|---|---|---|
+| 1: email_ready, address from the own site | 1 | 1 | 1 |
+| 2: email_ready, Overture only | 1 | 1 | 1 |
+| 3: phone | 1 | 0 | 0 |
+| 4: street address only | 1 | 0 | 0 |
+| 5: open_not_proven, email_ready | 1 | 1 | 1 |
+| 6 and 7: confirmed pair | 1 | 1 | 1 |
+| 8 and 9: unconfirmed pair, phone only | 2 | 0 | 0 |
+| 10 and 11: two shops with one email address | 2 | 1 | 2 |
+| 12: needs_review | 0 | 0 | 0 |
+| 13: not_a_fit | 0 | 0 | 0 |
+| 14: email_ready on the route day, its check 31 days old on the sync day | 1 | 0 | 0 |
+| 15: opted out after the route was set | 1 | 0 | 0 |
+| 16 and 17: confirmed pair, one not_qualified | 0 | 0 | 0 |
+| **Total** | **12** | **5** | **6** |
+
+What HubSpot does where its documentation is silent is recorded with the result and is not gated. The code may be corrected until the gate passes. No rule or number here changes to pass it. A failed gate stops the phase.
+
+F14. The demo run (D16, item 3). One run, after the gate has passed. It has no gate and gives no accuracy figure.
+(a) Leads: every lead of the Charlotte frame that has a website of its own and is in neither the 45 nor the 55. That is 168 leads: 145 that intake keeps and 23 that it skips. They run in ascending order of lead_key. SHA-256 of the sorted keys, joined by line feeds: `95bdc4d215a38520b89b3cd17eef7a89f422b032581e70dffcef9f69cb3e4d14`. If the built list gives another hash, the run is not made.
+(b) Stages: intake, qualify, contact with the Hunter verifier, and the route rule are live. Owner is the stub, so each lead that intake keeps and qualify does not stop gets MISSING_RESULT:owner, which changes no route (E3).
+(c) Model cap: $1.00. At the cap the run stops and stores no result. $0.10 is held before each call, so the run stops when more than $0.90 is spent. The one resume of section 10 then needs a higher cap, which only Marvin can give.
+(d) Hunter: what is left of D12's 40 credits. Nothing is added. 11.5 were used when this was written, which leaves room for 56 calls at 0.5.
+(e) At the Hunter cap no more calls are made and the run goes on. From then on every address that is not already in the ledger is unchecked: it is stored with the outcome credit_cap, is never email-ready, and gives the lead EMAIL_NOT_CHECKED and RECHECK_EMAIL. The lead keeps the route that its fit, phone and street address give it. Whether the owner of such an address opted out is not known. The result file states the number of unchecked addresses, and that which leads they fall on depends only on the order of the keys.
+(f) A refusal by Hunter itself (401, 402, 403 or 429) is not this cap. It stops the run like a billing refusal (section 10).
+(g) The run needs Marvin's approval, and its live sync a second one on the same day. When no lead can be sent, that is the result, and the run is not repeated.
+(h) The result file names the failures on record (Q-G1, Q-G2, D-G1, D-G2, and source precision of 62.5%) and says that the run shows no accuracy.
+
+F15. Earlier clauses that this amendment changes or adds to. Their text is not edited; this amendment governs (section 0).
+
+| Clause | Change |
+|---|---|
+| Section 6, CRM sync row | "The sealed batch" is replaced by the invented batch and the demo run's leads, and the planted-duplicate test on Charlotte by one on invented leads (F13) |
+| Section 10, lead errors | A failed sync changes no route (F8(g)) |
+| Section 11, HubSpot | The sealed batch is not synced (D16). F1, F4 and F11 set the account, the label and the data. "Nothing from the frame is published" stands, and F12 adds to it |
+| C19(d) | The CRM label is set by F5 |
+| D3, storage | Stands: no Charlotte email address leaves the git-ignored files |
+| D12, cap | The 40 credits also cover the demo run (F14(d)) |
+| E5(b), E15 | Settled by F6 |
+| E8 | Tasks go to HubSpot as codes only |
+| E10(b) | The first record of a pair that was sent stays the one (F7(b)) |
+| E11 | The route, codes and tasks may also be sent to HubSpot. The route of the sync day is stored apart (F6(b)) |
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
 - **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01 (D14, and D15 in the second).
 - **E. Score and route (phase 5):** see the second, third and fourth amendments of 2027-01-01 (E14 and E15 in the third, E16 in the fourth), and the two amendments of 2027-01-02 (E17, and E18 in the second).
-- **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
+- **F. CRM sync (phase 6):** see the amendment of 2027-01-02 (fourth).
 - **G. Report and run (phase 7):** report fields, spend cap amount.
