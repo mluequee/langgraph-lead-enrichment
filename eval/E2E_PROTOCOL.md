@@ -2,7 +2,7 @@
 
 **Status: APPROVED by Marvin 2026-12-08.** Repo path `eval/E2E_PROTOCOL.md`, committed with the seeds and tagged `e2e-protocol` before any Nashville data is pulled, counted or viewed.
 
-Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such.
+Decisions D1 to D9 (section 14) were accepted as recommended on 2026-12-08. One item is still open and is closed by dated amendment: the D6 census ZIP before the `e2e-sealed-run` tag. Appendix A (fit definition) was committed by amendment on 2026-12-09, before any L2 label was entered. Appendix B (source and intake) was committed by amendment on 2026-12-12, before any Charlotte L1 or L2 label was entered. Appendix A2 and B11 were committed by amendment on 2026-12-19, after the phase 2 Charlotte dev result was recorded (tag `e2e-phase2-recorded`); they are post-hoc and are reported as such. B12 was committed by amendment on 2026-12-21, after the phase 2 version 2 result was recorded (tag `e2e-phase2-v2-recorded`); it applies B8 to that result and lets phase 3 start. Appendix C (qualify) was committed by amendment on 2026-12-22, before any qualify dev run. C15 to C18 (readings, corrections and limits for Appendix C) were added by amendment on 2026-12-24, before any qualify dev run. Appendix D (contact) was added by amendment on 2026-12-26, before any email label was entered and before any contact run. D13 (opt-out answers from the verifier) was added by amendment on 2026-12-30, after the email labels were frozen and their counts known, and before any Hunter call or contact run. D14 (hand row 31) was added by amendment on 2027-01-01, before any contact run. D15 (start of phase 5) and Appendix E (score and route) were added by a second amendment on 2027-01-01, after the phase 2, 3 and 4 Charlotte results were recorded and before any route was computed on a lead; they are post-hoc for Charlotte and are reported as such. E14 and E15 (readings and a limit for Appendix E) were added by a third amendment on 2027-01-01, after the route rules were built against invented leads and before any route was computed on a Charlotte lead.
 
 ---
 
@@ -841,10 +841,30 @@ E13. Earlier clauses that this amendment changes or adds to. Their text is not e
 | D8 | Added: the day to which the 30 days are counted (E5(b)), and the check on who owns the address (E5(c)) |
 | D11 and D12 | Added: phase 5 may start with D-G1 and D-G2 failed (D15) |
 
+## Amendment 2027-01-01 (third): E14 and E15 (readings and a limit for Appendix E)
+
+Disclosure. This amendment was written after part 2 of phase 5 was built against invented leads and before any route was computed on a Charlotte lead. No gate, label or route line changes. The rules are in `src/route_rules.py`.
+
+### E14. Readings of points Appendix E leaves open
+
+1. E6 names no codes. They are EMAIL_CONFLICT, EMAIL_NOTICE, EMAIL_EVIDENCE_FAILED, EMAIL_NOT_PASSED, EMAIL_NOT_CHECKED, EMAIL_CHECK_TOO_OLD, EMAIL_HELD, EMAIL_INVALID, EMAIL_DISPOSABLE, EMAIL_CLAIMED and NO_EMAIL_FOUND. The last means no address found, or every one dropped.
+2. On lines 7 and 8 a lead gets the reasons of the delivered address and of every held or withheld one. An alternate adds none.
+3. An address was never checked when no usable answer from Hunter is stored: no verifier, no call made, or a call with no answer.
+4. A failed lead gets no MISSING_RESULT code.
+5. A missing result is written MISSING_RESULT:<stage>.
+6. Any non-blank stored source address counts for E1(e), with or without a house number.
+7. The source of the address is kept for every delivered address, not only an email-ready one.
+8. An intake skip that is neither closed nor brand, from a run before B12, raises an error and gets no route.
+9. A missing owner result is read from the stage status, because graph_results does not store the owner result.
+
+### E15. Known limit
+
+RECHECK_EMAIL names a check that the current code cannot repeat: the Hunter ledger never asks an address twice, so a stored non-answer or an old check stays. Appendix F settles this before any sync. An address answered with HTTP 451 is never asked again (D13).
+
 ## Appendices C to G (added by amendment, each before its dev scoring run)
 
 - **C. Qualify (phase 3):** see the amendments of 2026-12-22 and 2026-12-24.
 - **D. Contact (phase 4):** see the amendments of 2026-12-26, 2026-12-30 and 2027-01-01 (D14, and D15 in the second).
-- **E. Score and route (phase 5):** see the second amendment of 2027-01-01.
+- **E. Score and route (phase 5):** see the second and third amendments of 2027-01-01 (E14 and E15 in the third).
 - **F. CRM sync (phase 6):** planted-duplicate design, keys, 207 handling.
 - **G. Report and run (phase 7):** report fields, spend cap amount.
